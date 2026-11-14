@@ -21,7 +21,6 @@ dist-ssr/
 
 # Rust / Cargo
 src-tauri/target/
-Cargo.lock
 
 # Tauri
 generated/

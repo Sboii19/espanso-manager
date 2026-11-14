@@ -1,6 +1,6 @@
 {
-  "productName": "espanso-manager",
-  "version": "0.1.0",
+  "productName": "Espanso Manager",
+  "version": "1.0.0",
   "identifier": "com.espanso.manager",
   "build": {
     "beforeDevCommand": "npm run dev",

@@ -3,6 +3,8 @@ import { EspansoMatch } from "@/types/espanso";
 export interface Snippet {
   id: number;
   match: EspansoMatch;
+  /** The match file it was read from. Unset for snippets added in the app. */
+  file?: string;
   /** `force_mode: clipboard` is there because of line breaks, so it goes away with them. */
   autoForceMode?: boolean;
 }

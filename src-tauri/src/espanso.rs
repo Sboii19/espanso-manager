@@ -8,16 +8,24 @@ use std::fs;
 use std::hash::Hasher;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 /// The one match file the app keeps every snippet in.
 pub const BASE_FILE: &str = "base.yml";
 
 /// Espanso can only be switched off per app, not per text field, so this app-specific config
 /// switches it off while Espanso Manager is focused. On macOS Espanso matches `filter_exec`
-/// against the bundle path: `…/espanso-manager.app`, or the binary itself in a dev build.
+/// against the bundle path, `…/Espanso Manager.app`, or the binary itself in a dev build,
+/// `…/espanso-manager`. On Windows it's the path of `espanso-manager.exe`.
 const MANAGER_CONFIG_FILE: &str = "espanso-manager.yml";
 const MANAGER_CONFIG: &str = r#"# Added by Espanso Manager so that triggers typed into its editor don't expand.
+# Espanso is switched off only while the Espanso Manager window is focused.
+# To let snippets expand there again, change `enable: false` to `enable: true`.
+filter_exec: '(?i)espanso[ -]manager(\.app|\.exe)?$'
+enable: false
+"#;
+/// What versions before 1.0 wrote, when the app was still called espanso-manager.app.
+const OLD_MANAGER_CONFIG: &str = r#"# Added by Espanso Manager so that triggers typed into its editor don't expand.
 # Espanso is switched off only while the Espanso Manager window is focused.
 # To let snippets expand there again, change `enable: false` to `enable: true`.
 filter_exec: 'espanso-manager(\.app|\.exe)?$'
@@ -29,6 +37,9 @@ enable: false
 pub struct SourceFile {
   pub name: String,
   pub fingerprint: String,
+  /// How many snippets were read from it.
+  #[serde(default)]
+  pub snippets: usize,
 }
 
 /// Every snippet in `match/` as one list: base.yml first, then the other files by name.
@@ -41,6 +52,8 @@ pub struct SnippetLibrary {
   pub merge_files: Vec<SourceFile>,
   /// Why the files can't be combined. Saving is refused while there are any.
   pub problems: Vec<String>,
+  /// The folder that saving would back the files up to, when there are `merge_files`.
+  pub merge_backup: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -59,25 +72,93 @@ pub struct ParsedMatchFile {
   pub rest: Mapping,
 }
 
+/// Espanso's config folder: the one `espanso path` reports, or else the first usual place that exists.
 pub fn get_espanso_path() -> Option<PathBuf> {
-  let home = home_dir()?;
+  reported_config_dir()
+    .filter(|dir| dir.is_dir())
+    .or_else(|| fallback_config_dir(std::env::consts::OS, home_dir().as_deref(), dirs::config_dir().as_deref()))
+}
 
-  // Check ~/.config/espanso first (common on macOS too)
-  let config_path = home.join(".config").join("espanso");
-  if config_path.exists() {
-    return Some(config_path);
+fn reported_config_dir() -> Option<PathBuf> {
+  espanso_programs().iter().find_map(|program| {
+    let output = espanso_command(program).arg("path").output().ok()?;
+    if !output.status.success() {
+      return None;
+    }
+    config_dir_from_path_output(&String::from_utf8_lossy(&output.stdout))
+  })
+}
+
+/// Reads the `Config: <folder>` line that `espanso path` prints.
+fn config_dir_from_path_output(output: &str) -> Option<PathBuf> {
+  output
+    .lines()
+    .find_map(|line| line.trim().strip_prefix("Config:"))
+    .map(str::trim)
+    .filter(|dir| !dir.is_empty())
+    .map(PathBuf::from)
+}
+
+/// Where Espanso keeps its config, for when `espanso path` can't be run. On macOS Espanso uses
+/// ~/.config/espanso when it exists, even if ~/Library/Application Support/espanso does too.
+/// `app_data` is %APPDATA% on Windows.
+fn fallback_config_dir(os: &str, home: Option<&Path>, app_data: Option<&Path>) -> Option<PathBuf> {
+  let candidates = match os {
+    "windows" => vec![app_data?.join("espanso")],
+    "macos" => {
+      let home = home?;
+      vec![
+        home.join(".config").join("espanso"),
+        home.join("Library").join("Application Support").join("espanso"),
+      ]
+    }
+    _ => vec![home?.join(".config").join("espanso")],
+  };
+  candidates.into_iter().find(|dir| dir.is_dir())
+}
+
+/// The espanso program, most likely location first. Apps opened from the Finder don't get the
+/// shell's PATH, so the usual install locations are listed too.
+fn espanso_programs() -> Vec<PathBuf> {
+  espanso_programs_for(std::env::consts::OS, home_dir().as_deref(), dirs::data_local_dir().as_deref())
+}
+
+/// `local_app_data` is %LOCALAPPDATA% on Windows.
+fn espanso_programs_for(os: &str, home: Option<&Path>, local_app_data: Option<&Path>) -> Vec<PathBuf> {
+  let mut programs: Vec<PathBuf> = Vec::new();
+  match os {
+    "macos" => {
+      programs.push("/Applications/Espanso.app/Contents/MacOS/espanso".into());
+      if let Some(home) = home {
+        programs.push(home.join("Applications/Espanso.app/Contents/MacOS/espanso"));
+      }
+      programs.extend(["espanso", "/opt/homebrew/bin/espanso", "/usr/local/bin/espanso"].map(PathBuf::from));
+    }
+    "windows" => {
+      // `espanso` finds espanso.exe on PATH. Current installers put espanso.cmd on PATH instead,
+      // a wrapper for espansod.exe in %LOCALAPPDATA%\Programs\Espanso.
+      programs.extend(["espanso", "espanso.cmd"].map(PathBuf::from));
+      if let Some(local) = local_app_data {
+        let dir = local.join("Programs").join("Espanso");
+        programs.extend([dir.join("espanso.exe"), dir.join("espansod.exe")]);
+      }
+    }
+    _ => programs.push("espanso".into()),
   }
+  programs
+}
 
-  // macOS default location
-  let macos_path = home
-    .join("Library")
-    .join("Application Support")
-    .join("espanso");
-  if macos_path.exists() {
-    return Some(macos_path);
+fn espanso_command(program: &Path) -> Command {
+  let mut command = Command::new(program);
+  command.stdin(Stdio::null());
+  #[cfg(windows)]
+  {
+    use std::os::windows::process::CommandExt;
+    // Otherwise each call flashes a console window.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    command.creation_flags(CREATE_NO_WINDOW);
   }
-
-  None
+  command
 }
 
 pub fn get_match_files_from_dir(config_path: &Path) -> Result<Vec<String>, String> {
@@ -183,7 +264,8 @@ pub fn check_duplicate_triggers(matches: &[Value]) -> Result<(), String> {
   Ok(())
 }
 
-pub fn load_library(config_path: &Path) -> Result<SnippetLibrary, String> {
+/// `today` is the local YYYY-MM-DD date, for naming the backup folder a save would create.
+pub fn load_library(config_path: &Path, today: &str) -> Result<SnippetLibrary, String> {
   let match_dir = config_path.join("match");
   let mut names = get_match_files_from_dir(config_path)?;
   if let Some(position) = names.iter().position(|name| name == BASE_FILE) {
@@ -196,20 +278,26 @@ pub fn load_library(config_path: &Path) -> Result<SnippetLibrary, String> {
     base: None,
     merge_files: Vec::new(),
     problems: Vec::new(),
+    merge_backup: None,
   };
   let mut parsed = Vec::new();
 
   for name in names {
     let bytes = fs::read(match_dir.join(&name)).map_err(|e| format!("Couldn't read {name}: {e}"))?;
-    match read_match_file(&bytes) {
+    let snippets = match read_match_file(&bytes) {
       Ok(file) => {
+        let count = file.matches.len();
         library.matches.extend(file.matches);
         parsed.push((name.clone(), file.rest));
+        count
       }
-      Err(e) => library.problems.push(format!("{name} couldn't be read: {e}.")),
-    }
+      Err(e) => {
+        library.problems.push(format!("{name} couldn't be read: {e}."));
+        0
+      }
+    };
 
-    let source = SourceFile { fingerprint: fingerprint(&bytes), name };
+    let source = SourceFile { fingerprint: fingerprint(&bytes), name, snippets };
     if source.name == BASE_FILE {
       library.base = Some(source);
     } else {
@@ -219,6 +307,9 @@ pub fn load_library(config_path: &Path) -> Result<SnippetLibrary, String> {
 
   if let Err(problems) = merge_top_level(&parsed) {
     library.problems.extend(problems);
+  }
+  if !library.merge_files.is_empty() {
+    library.merge_backup = Some(next_backup_dir(&match_dir, today).to_string_lossy().to_string());
   }
   Ok(library)
 }
@@ -272,6 +363,7 @@ pub fn save_library(
   }
   let mut document = merge_top_level(&parsed)
     .map_err(|problems| format!("{} Nothing was saved.", problems.join(" ")))?;
+  let snippets = matches.len();
   document.insert("matches".into(), Value::Sequence(matches));
   let yaml = serde_yaml::to_string(&document).map_err(|e| e.to_string())?;
 
@@ -298,6 +390,7 @@ pub fn save_library(
     base: SourceFile {
       name: BASE_FILE.to_string(),
       fingerprint: fingerprint(yaml.as_bytes()),
+      snippets,
     },
     backup_dir,
     retired,
@@ -422,17 +515,32 @@ fn create_backup_dir(match_dir: &Path, today: &str) -> Result<PathBuf, String> {
 
   let mut attempt = 1;
   loop {
-    let name = if attempt == 1 {
-      format!("backup-{today}")
-    } else {
-      format!("backup-{today}-{attempt}")
-    };
-    let dir = match_dir.join(name);
+    let dir = match_dir.join(backup_dir_name(today, attempt));
     match fs::create_dir(&dir) {
       Ok(()) => return Ok(dir),
       Err(e) if e.kind() == ErrorKind::AlreadyExists => attempt += 1,
       Err(e) => return Err(format!("Couldn't create {}: {e}. Nothing was saved.", dir.display())),
     }
+  }
+}
+
+fn backup_dir_name(today: &str, attempt: usize) -> String {
+  if attempt == 1 {
+    format!("backup-{today}")
+  } else {
+    format!("backup-{today}-{attempt}")
+  }
+}
+
+/// The folder `create_backup_dir` would create now.
+fn next_backup_dir(match_dir: &Path, today: &str) -> PathBuf {
+  let mut attempt = 1;
+  loop {
+    let dir = match_dir.join(backup_dir_name(today, attempt));
+    if !dir.exists() {
+      return dir;
+    }
+    attempt += 1;
   }
 }
 
@@ -464,12 +572,20 @@ fn retired_path(match_dir: &Path, name: &str) -> PathBuf {
   path
 }
 
-/// Creates `config/espanso-manager.yml` unless it exists. Returns whether it was created.
+/// Creates `config/espanso-manager.yml`, or updates it if it still has the exact text an older
+/// version wrote. A file the user changed is left alone. Returns whether it was created.
 pub fn ensure_manager_config(config_path: &Path) -> Result<bool, String> {
   let config_dir = config_path.join("config");
   let path = config_dir.join(MANAGER_CONFIG_FILE);
-  if path.exists() {
-    return Ok(false);
+  match fs::read(&path) {
+    Ok(existing) => {
+      if existing == OLD_MANAGER_CONFIG.as_bytes() {
+        write_replacing(&path, MANAGER_CONFIG.as_bytes())?;
+      }
+      return Ok(false);
+    }
+    Err(e) if e.kind() == ErrorKind::NotFound => {}
+    Err(e) => return Err(format!("Couldn't read {}: {e}", path.display())),
   }
   fs::create_dir_all(&config_dir)
     .and_then(|()| fs::write(&path, MANAGER_CONFIG))
@@ -478,23 +594,22 @@ pub fn ensure_manager_config(config_path: &Path) -> Result<bool, String> {
 }
 
 pub fn restart_espanso_daemon() -> Result<String, String> {
-  // Prefer the macOS app bundle location, fall back to PATH
-  let candidates = [
-    "/Applications/Espanso.app/Contents/MacOS/espanso",
-    "espanso",
-  ];
-
-  for bin in candidates {
-    if let Ok(output) = Command::new(bin).arg("restart").output() {
-      if output.status.success() {
-        return Ok(String::from_utf8_lossy(&output.stdout).to_string());
-      } else {
-        return Err(String::from_utf8_lossy(&output.stderr).to_string());
-      }
+  for program in espanso_programs() {
+    let Ok(output) = espanso_command(&program).arg("restart").output() else {
+      continue;
+    };
+    if output.status.success() {
+      return Ok(String::from_utf8_lossy(&output.stdout).to_string());
     }
+    let message = [&output.stderr, &output.stdout]
+      .iter()
+      .map(|bytes| String::from_utf8_lossy(bytes).trim().to_string())
+      .find(|text| !text.is_empty())
+      .unwrap_or_else(|| format!("espanso restart failed ({}).", output.status));
+    return Err(message);
   }
 
-  Err("Could not find espanso binary".to_string())
+  Err("Couldn't find the espanso program. Is Espanso installed?".to_string())
 }
 
 #[cfg(test)]
@@ -504,7 +619,7 @@ mod tests {
 
   const TODAY: &str = "2026-11-14";
 
-  fn config_with(files: &[(&str, &str)]) -> PathBuf {
+  fn empty_dir() -> PathBuf {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let dir = std::env::temp_dir().join(format!(
       "espanso-manager-test-{}-{}",
@@ -512,6 +627,12 @@ mod tests {
       NEXT.fetch_add(1, Ordering::SeqCst)
     ));
     let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+  }
+
+  fn config_with(files: &[(&str, &str)]) -> PathBuf {
+    let dir = empty_dir();
     fs::create_dir_all(dir.join("match").join("packages")).unwrap();
     for (name, content) in files {
       fs::write(dir.join("match").join(name), content).unwrap();
@@ -572,22 +693,27 @@ matches:
     let shared = "matches:\n- trigger: ':s'\n  replace: S\n";
     let config = config_with(&[("base.yml", base), ("default.yml", other), ("_shared.yml", shared)]);
 
-    let library = load_library(&config).unwrap();
+    let library = load_library(&config, TODAY).unwrap();
     assert!(library.problems.is_empty(), "{:?}", library.problems);
     assert_eq!(library.matches.len(), 3);
     assert_eq!(library.merge_files.len(), 1);
+    assert_eq!(library.base.as_ref().unwrap().snippets, 1);
+    assert_eq!(library.merge_files[0].snippets, 2);
+    let backup = config.join("match").join("backup-2026-11-14");
+    assert_eq!(library.merge_backup, Some(backup.to_string_lossy().to_string()));
 
     let result = save_loaded(&config, &library).unwrap();
     assert_eq!(result.backup_dir.as_deref(), Some("backup-2026-11-14"));
     assert_eq!(result.retired, ["default.yml.bak"]);
+    assert_eq!(result.base.snippets, 3);
     assert_eq!(read(&config, "backup-2026-11-14/base.yml.bak"), base);
     assert_eq!(read(&config, "backup-2026-11-14/default.yml.bak"), other);
     assert_eq!(read(&config, "default.yml.bak"), other);
     assert_eq!(read(&config, "_shared.yml"), shared);
     assert!(!config.join("match/default.yml").exists());
 
-    let reloaded = load_library(&config).unwrap();
-    assert!(reloaded.merge_files.is_empty());
+    let reloaded = load_library(&config, TODAY).unwrap();
+    assert!(reloaded.merge_files.is_empty() && reloaded.merge_backup.is_none());
     assert_eq!(reloaded.matches, library.matches);
     let saved = parse_match_file_content(&read(&config, BASE_FILE)).unwrap();
     assert_eq!(
@@ -606,7 +732,7 @@ matches:
     let base = "matches:\n- trigger: ':a'\n  replace: one\n";
     let other = "matches:\n- trigger: ':a '\n  replace: two\n";
     let config = config_with(&[("base.yml", base), ("other.yml", other)]);
-    let library = load_library(&config).unwrap();
+    let library = load_library(&config, TODAY).unwrap();
     assert_eq!(library.matches.len(), 2);
 
     let error = save_loaded(&config, &library).unwrap_err();
@@ -623,7 +749,7 @@ matches:
     let other = "filter_title: Chrome\nglobal_vars:\n- name: me\n  type: echo\n  params: {echo: Kim}\nmatches:\n- trigger: ':b'\n  replace: B\n";
     let config = config_with(&[("base.yml", base), ("other.yml", other)]);
 
-    let library = load_library(&config).unwrap();
+    let library = load_library(&config, TODAY).unwrap();
     let problems = library.problems.join("\n");
     assert!(problems.contains("`me`") && problems.contains("filter_title"), "{problems}");
     assert!(save_loaded(&config, &library).is_err());
@@ -633,24 +759,55 @@ matches:
   }
 
   #[test]
-  fn manager_config_matches_only_this_app_and_is_never_overwritten() {
+  fn backup_folder_shown_before_saving_is_the_one_saving_creates() {
+    let config = config_with(&[
+      ("base.yml", "matches: []\n"),
+      ("other.yml", "matches:\n- trigger: ':b'\n  replace: B\n"),
+    ]);
+    fs::create_dir(config.join("match").join("backup-2026-11-14")).unwrap();
+
+    let library = load_library(&config, TODAY).unwrap();
+    let expected = config.join("match").join("backup-2026-11-14-2");
+    assert_eq!(library.merge_backup, Some(expected.to_string_lossy().to_string()));
+    let result = save_loaded(&config, &library).unwrap();
+    assert_eq!(result.backup_dir.as_deref(), Some("backup-2026-11-14-2"));
+    assert_eq!(read(&config, "backup-2026-11-14-2/other.yml.bak"), "matches:\n- trigger: ':b'\n  replace: B\n");
+    fs::remove_dir_all(&config).unwrap();
+  }
+
+  #[test]
+  fn manager_config_matches_only_this_app_and_keeps_user_changes() {
     let config = config_with(&[]);
     assert!(ensure_manager_config(&config).unwrap());
 
     let path = config.join("config").join(MANAGER_CONFIG_FILE);
+    let filter_of = |text: &str| regex::Regex::new(yaml(text)["filter_exec"].as_str().unwrap()).unwrap();
     let settings = yaml(&fs::read_to_string(&path).unwrap());
     assert_eq!(settings["enable"], Value::Bool(false));
-    let filter = regex::Regex::new(settings["filter_exec"].as_str().unwrap()).unwrap();
+    let filter = filter_of(MANAGER_CONFIG);
     for exec in [
+      "/Applications/Espanso Manager.app",
+      "/Users/me/Applications/Espanso Manager.app",
       "/Applications/espanso-manager.app",
       "/Users/me/Projects/espanso-manager/src-tauri/target/debug/espanso-manager",
-      r"C:\Program Files\espanso-manager\espanso-manager.exe",
+      r"C:\Program Files\Espanso Manager\espanso-manager.exe",
     ] {
       assert!(filter.is_match(exec), "{exec}");
     }
-    for exec in ["/Applications/Espanso.app", "/Applications/Safari.app", "/usr/local/bin/espanso"] {
+    for exec in [
+      "/Applications/Espanso.app",
+      "/Applications/Safari.app",
+      "/usr/local/bin/espanso",
+      r"C:\Users\Me\AppData\Local\Programs\Espanso\espansod.exe",
+    ] {
       assert!(!filter.is_match(exec), "{exec}");
     }
+
+    // The file older versions wrote doesn't match the renamed app, so it's updated.
+    assert!(!filter_of(OLD_MANAGER_CONFIG).is_match("/Applications/Espanso Manager.app"));
+    fs::write(&path, OLD_MANAGER_CONFIG).unwrap();
+    assert!(!ensure_manager_config(&config).unwrap());
+    assert_eq!(fs::read_to_string(&path).unwrap(), MANAGER_CONFIG);
 
     fs::write(&path, "enable: true\n").unwrap();
     assert!(!ensure_manager_config(&config).unwrap());
@@ -659,12 +816,73 @@ matches:
   }
 
   #[test]
+  fn config_path_fallback_follows_espanso_order() {
+    let home = empty_dir();
+    let app_data = empty_dir();
+    let dot_config = home.join(".config").join("espanso");
+    let library = home.join("Library").join("Application Support").join("espanso");
+
+    assert_eq!(fallback_config_dir("macos", Some(&home), None), None);
+    fs::create_dir_all(library.parent().unwrap()).unwrap();
+    fs::write(&library, "not a folder").unwrap();
+    assert_eq!(fallback_config_dir("macos", Some(&home), None), None);
+    fs::remove_file(&library).unwrap();
+
+    fs::create_dir_all(&library).unwrap();
+    assert_eq!(fallback_config_dir("macos", Some(&home), None), Some(library.clone()));
+    assert_eq!(fallback_config_dir("linux", Some(&home), None), None);
+
+    // Like Espanso itself, prefer ~/.config/espanso when both exist.
+    fs::create_dir_all(&dot_config).unwrap();
+    assert_eq!(fallback_config_dir("macos", Some(&home), None), Some(dot_config.clone()));
+    assert_eq!(fallback_config_dir("linux", Some(&home), None), Some(dot_config.clone()));
+    assert_eq!(fallback_config_dir("macos", None, None), None);
+
+    // Windows only uses %APPDATA%\espanso.
+    assert_eq!(fallback_config_dir("windows", Some(&home), Some(&app_data)), None);
+    fs::create_dir_all(app_data.join("espanso")).unwrap();
+    assert_eq!(fallback_config_dir("windows", Some(&home), Some(&app_data)), Some(app_data.join("espanso")));
+    assert_eq!(fallback_config_dir("windows", Some(&home), None), None);
+
+    fs::remove_dir_all(&home).unwrap();
+    fs::remove_dir_all(&app_data).unwrap();
+  }
+
+  #[test]
+  fn reads_the_config_folder_from_espanso_path() {
+    let mac = "Config: /Users/me/.config/espanso\nPackages: /Users/me/.config/espanso/match/packages\nRuntime: /Users/me/Library/Caches/espanso\n";
+    assert_eq!(config_dir_from_path_output(mac), Some(PathBuf::from("/Users/me/.config/espanso")));
+    let windows = "Config: C:\\Users\\Me\\AppData\\Roaming\\espanso\r\nPackages: C:\\Users\\Me\\AppData\\Roaming\\espanso\\match\\packages\r\n";
+    assert_eq!(config_dir_from_path_output(windows), Some(PathBuf::from(r"C:\Users\Me\AppData\Roaming\espanso")));
+    assert_eq!(config_dir_from_path_output("Config:   \nPackages: /x\n"), None);
+    assert_eq!(config_dir_from_path_output(""), None);
+  }
+
+  #[test]
+  fn windows_looks_for_espanso_on_path_then_in_local_app_data() {
+    let local = Path::new(r"C:\Users\Me\AppData\Local");
+    let installed = local.join("Programs").join("Espanso");
+    assert_eq!(
+      espanso_programs_for("windows", None, Some(local)),
+      [
+        PathBuf::from("espanso"),
+        PathBuf::from("espanso.cmd"),
+        installed.join("espanso.exe"),
+        installed.join("espansod.exe"),
+      ]
+    );
+    let mac = espanso_programs_for("macos", Some(Path::new("/Users/me")), None);
+    assert_eq!(mac[0], PathBuf::from("/Applications/Espanso.app/Contents/MacOS/espanso"));
+    assert!(mac.contains(&PathBuf::from("espanso")));
+  }
+
+  #[test]
   fn save_refuses_files_changed_since_loading() {
     let config = config_with(&[
       ("base.yml", "matches: []\n"),
       ("other.yml", "matches:\n- trigger: ':b'\n  replace: B\n"),
     ]);
-    let library = load_library(&config).unwrap();
+    let library = load_library(&config, TODAY).unwrap();
     let edited = "matches:\n- trigger: ':b'\n  replace: B\n- trigger: ':c'\n  replace: C\n";
     fs::write(config.join("match/other.yml"), edited).unwrap();
 

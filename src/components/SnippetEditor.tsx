@@ -14,12 +14,13 @@ interface SnippetEditorProps {
   snippet: Snippet;
   /** Duplicate-trigger messages by trigger slot key ("trigger" or "triggers.<index>"). */
   triggerErrors: Record<string, string>;
+  readOnly: boolean;
   onChange: (snippet: Snippet) => void;
 }
 
 const invalidInput = "border-red-500/70 focus-visible:ring-red-500/50";
 
-export function SnippetEditor({ snippet, triggerErrors, onChange }: SnippetEditorProps) {
+export function SnippetEditor({ snippet, triggerErrors, readOnly, onChange }: SnippetEditorProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const { match } = snippet;
 
@@ -34,7 +35,7 @@ export function SnippetEditor({ snippet, triggerErrors, onChange }: SnippetEdito
 
   const insertLineBreak = () => {
     const textarea = textareaRef.current;
-    if (!textarea) return;
+    if (!textarea || readOnly) return;
     textarea.focus();
     // insertText puts the line break on the textarea's undo stack and reaches React as a normal edit.
     if (document.execCommand("insertText", false, "\n")) return;
@@ -53,6 +54,7 @@ export function SnippetEditor({ snippet, triggerErrors, onChange }: SnippetEdito
               id="trigger"
               value={triggerText(match.trigger) ?? ""}
               onChange={(e) => updateField("trigger", e.target.value)}
+              readOnly={readOnly}
               placeholder=":trigger:"
               aria-invalid={!!triggerErrors.trigger}
               className={cn("font-mono h-9", triggerErrors.trigger && invalidInput)}
@@ -76,6 +78,7 @@ export function SnippetEditor({ snippet, triggerErrors, onChange }: SnippetEdito
                           triggerList.map((item, i) => (i === index ? e.target.value : item))
                         )
                       }
+                      readOnly={readOnly}
                       aria-invalid={!!error}
                       className={cn("font-mono h-9", error && invalidInput)}
                     />
@@ -84,7 +87,7 @@ export function SnippetEditor({ snippet, triggerErrors, onChange }: SnippetEdito
                       variant="ghost"
                       size="icon"
                       aria-label="Remove trigger"
-                      disabled={triggerList.length < 2}
+                      disabled={readOnly || triggerList.length < 2}
                       onClick={() =>
                         updateField(
                           "triggers",
@@ -109,6 +112,7 @@ export function SnippetEditor({ snippet, triggerErrors, onChange }: SnippetEdito
               id="regex"
               value={match.regex}
               onChange={(e) => updateField("regex", e.target.value)}
+              readOnly={readOnly}
               className="font-mono h-9"
             />
           </>
@@ -125,6 +129,7 @@ export function SnippetEditor({ snippet, triggerErrors, onChange }: SnippetEdito
           id="label"
           value={match.label || ""}
           onChange={(e) => updateField("label", e.target.value || undefined)}
+          readOnly={readOnly}
           placeholder="Optional description"
           className="h-9"
         />
@@ -137,7 +142,8 @@ export function SnippetEditor({ snippet, triggerErrors, onChange }: SnippetEdito
             type="button"
             onMouseDown={(e) => e.preventDefault()}
             onClick={insertLineBreak}
-            className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground transition-colors"
+            disabled={readOnly}
+            className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground transition-colors disabled:pointer-events-none disabled:opacity-50"
           >
             <CornerDownLeft className="w-3 h-3" />
             Line break
@@ -148,6 +154,7 @@ export function SnippetEditor({ snippet, triggerErrors, onChange }: SnippetEdito
           id="replace"
           value={match.replace || ""}
           onChange={(e) => updateField("replace", e.target.value || undefined)}
+          readOnly={readOnly}
           placeholder="Text to insert..."
           className="min-h-[140px] font-mono text-sm leading-relaxed"
           spellCheck={false}
@@ -180,12 +187,14 @@ export function SnippetEditor({ snippet, triggerErrors, onChange }: SnippetEdito
           title="Word boundary"
           description="Only expand at word edges"
           checked={match.word || false}
+          disabled={readOnly}
           onCheckedChange={(checked) => updateField("word", checked || undefined)}
         />
         <OptionRow
           title="Propagate case"
           description="Ignore case on match; mirror typed casing"
           checked={match.propagate_case || false}
+          disabled={readOnly}
           onCheckedChange={(checked) =>
             updateField("propagate_case", checked || undefined)
           }
@@ -194,7 +203,7 @@ export function SnippetEditor({ snippet, triggerErrors, onChange }: SnippetEdito
           title="Force clipboard"
           description={pastes ? "On while the replacement has line breaks" : "Always paste via clipboard"}
           checked={showsForceClipboard(match, !!snippet.autoForceMode)}
-          disabled={pastes}
+          disabled={readOnly || pastes}
           onCheckedChange={(checked) =>
             onChange({ ...snippet, match: withForceClipboard(match, checked), autoForceMode: false })
           }
@@ -233,7 +242,7 @@ function OptionRow({
   title: string;
   description: string;
   checked: boolean;
-  disabled?: boolean;
+  disabled: boolean;
   onCheckedChange: (checked: boolean) => void;
 }) {
   return (

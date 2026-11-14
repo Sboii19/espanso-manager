@@ -10,7 +10,8 @@ import { Toaster } from "@/components/ui/toaster";
 import { SnippetsTable } from "@/components/SnippetsTable";
 import { SnippetEditor } from "@/components/SnippetEditor";
 import { SettingsDialog } from "@/components/SettingsDialog";
-import { EspansoMatch, SaveResult, SnippetLibrary } from "@/types/espanso";
+import { MergeDialog } from "@/components/MergeDialog";
+import { EspansoMatch, SaveResult, SnippetLibrary, SourceFile } from "@/types/espanso";
 import { Snippet, describeSnippet, findDuplicateTriggers, triggerSlots } from "@/lib/triggers";
 import { loadedForceModeIsAuto, matchForSaving } from "@/lib/lineBreaks";
 import {
@@ -25,11 +26,25 @@ import { FolderOpen, RefreshCw, Save, Settings } from "lucide-react";
 
 type LoadedFiles = Omit<SnippetLibrary, "matches">;
 
+const SETTINGS_SHORTCUT = navigator.userAgent.includes("Mac") ? "⌘," : "Ctrl+,";
+
 function localDate() {
   const now = new Date();
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
+
+function sourceFiles(files: LoadedFiles): SourceFile[] {
+  return [...(files.base ? [files.base] : []), ...files.merge_files];
+}
+
+/** Snippets spread over several match files are read-only until they're merged into base.yml. */
+function isSpreadOut(files: LoadedFiles) {
+  return files.merge_files.length > 0 && sourceFiles(files).length > 1;
+}
+
+// The merge screen opens by itself only the first time a config folder needs it.
+const mergeScreenKey = (configPath: string) => `espanso-manager.merge-screen-shown.${configPath}`;
 
 function App() {
   const [configPath, setConfigPath] = useState<string | null>(null);
@@ -41,6 +56,10 @@ function App() {
   const [isSaving, setIsSaving] = useState(false);
   const [appearance, setAppearance] = useState(loadAppearance);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [mergeScreenOpen, setMergeScreenOpen] = useState(false);
+  const [mergeError, setMergeError] = useState<string | null>(null);
+  /** The user chose to merge, but duplicate triggers have to be fixed first. Saving then merges. */
+  const [mergeOnSave, setMergeOnSave] = useState(false);
   const nextId = useRef(1);
   const { toast } = useToast();
 
@@ -73,8 +92,16 @@ function App() {
     applyAppearance(next);
   };
 
-  const withIds = (matches: EspansoMatch[]): Snippet[] =>
-    matches.map((match) => ({ id: nextId.current++, match, autoForceMode: loadedForceModeIsAuto(match) }));
+  /** `sources` are the files the matches were read from, in order. */
+  const withIds = (matches: EspansoMatch[], sources: SourceFile[] = []): Snippet[] => {
+    const fileOf = sources.flatMap((file) => Array<string>(file.snippets).fill(file.name));
+    return matches.map((match, index) => ({
+      id: nextId.current++,
+      match,
+      file: fileOf[index],
+      autoForceMode: loadedForceModeIsAuto(match),
+    }));
+  };
 
   const loadConfigPath = async () => {
     try {
@@ -123,11 +150,15 @@ function App() {
     try {
       const { matches, ...loaded } = await invoke<SnippetLibrary>("load_snippets", {
         configPath: path,
+        today: localDate(),
       });
       setFiles(loaded);
-      setSnippets(withIds(matches));
+      setSnippets(withIds(matches, sourceFiles(loaded)));
       setSelectedId(null);
       setSearchQuery("");
+      setMergeOnSave(false);
+      setMergeError(null);
+      setMergeScreenOpen(isSpreadOut(loaded) && localStorage.getItem(mergeScreenKey(path)) === null);
     } catch (error) {
       toast({
         title: "Error loading snippets",
@@ -142,10 +173,12 @@ function App() {
   const duplicates = useMemo(() => findDuplicateTriggers(snippets), [snippets]);
   const hasProblems = !!files && files.problems.length > 0;
   const hasDuplicates = duplicates.groups.length > 0;
-  const canSave = !!files && !hasProblems && !hasDuplicates && !isSaving;
+  const readOnly = !!files && isSpreadOut(files) && !mergeOnSave;
+  const canSave = !!files && !hasProblems && !hasDuplicates && !isSaving && !readOnly;
 
-  const saveSnippets = async () => {
-    if (!configPath || !files || !canSave) return;
+  /** Writes every snippet to base.yml, merging any other match files in. Returns why it failed. */
+  const writeSnippets = async (): Promise<string | null> => {
+    if (!configPath || !files) return "No snippets are loaded.";
 
     setIsSaving(true);
     try {
@@ -156,21 +189,47 @@ function App() {
         mergeFiles: files.merge_files,
         today: localDate(),
       });
-      setFiles((current) => current && { ...current, base: result.base, merge_files: [] });
+      setFiles((current) => current && { ...current, base: result.base, merge_files: [], merge_backup: null });
+      setMergeOnSave(false);
       toast({
-        title: "Saved",
+        title: result.backup_dir ? "Merged into base.yml" : "Saved",
         description: result.backup_dir
-          ? `All snippets are now in base.yml. Originals backed up to match/${result.backup_dir}/, and ${result.retired.join(", ")} will no longer load.`
+          ? `All snippets are now in base.yml. The original files are backed up in match/${result.backup_dir}/, and the merged files now end in .bak so Espanso doesn't load them twice.`
           : "base.yml has been saved successfully.",
       });
+      return null;
     } catch (error) {
-      toast({
-        title: "Save failed",
-        description: String(error),
-        variant: "destructive",
-      });
+      return String(error);
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const saveSnippets = async () => {
+    if (!canSave) return;
+    const error = await writeSnippets();
+    if (error) {
+      toast({ title: "Save failed", description: error, variant: "destructive" });
+    }
+  };
+
+  const closeMergeScreen = () => {
+    if (configPath) localStorage.setItem(mergeScreenKey(configPath), "shown");
+    setMergeScreenOpen(false);
+    setMergeError(null);
+  };
+
+  const mergeNow = async () => {
+    if (hasDuplicates) {
+      setMergeOnSave(true);
+      closeMergeScreen();
+      return;
+    }
+    const error = await writeSnippets();
+    if (error) {
+      setMergeError(error);
+    } else {
+      closeMergeScreen();
     }
   };
 
@@ -272,6 +331,9 @@ function App() {
     return (match && describeSnippet(match)) ?? "untitled snippet";
   };
 
+  const snippetFile = (id: number) => snippets.find((snippet) => snippet.id === id)?.file ?? "a new snippet";
+  const backupFolderName = files?.merge_backup?.split(/[\\/]/).pop();
+
   return (
     <div className="h-screen flex flex-col bg-background text-foreground">
       <header className="border-b border-border/80 px-4 py-2.5 flex items-center justify-between gap-4">
@@ -288,9 +350,13 @@ function App() {
             <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
             Restart
           </Button>
-          {(hasProblems || hasDuplicates) && (
+          {(hasProblems || readOnly || hasDuplicates) && (
             <span className="text-[11px] text-red-600 dark:text-red-400 px-1">
-              {hasProblems ? "Files need fixing by hand" : "Fix duplicate triggers to save"}
+              {hasProblems
+                ? "Files need fixing by hand"
+                : readOnly
+                  ? "Read-only until merged"
+                  : "Fix duplicate triggers to save"}
             </span>
           )}
           <Button size="sm" onClick={saveSnippets} disabled={!canSave}>
@@ -302,7 +368,7 @@ function App() {
             size="icon"
             className="h-9 w-9"
             aria-label="Settings"
-            title="Settings (⌘,)"
+            title={`Settings (${SETTINGS_SHORTCUT})`}
             onClick={() => setSettingsOpen(true)}
           >
             <Settings className="w-4 h-4" />
@@ -323,16 +389,37 @@ function App() {
                     className="h-8"
                   />
                 </div>
-                <Button size="sm" onClick={addNewSnippet} disabled={!files}>
+                <Button size="sm" onClick={addNewSnippet} disabled={!files || readOnly}>
                   Add
                 </Button>
               </div>
+
+              {files && readOnly && (
+                <Notice tone="info">
+                  <p>
+                    Read-only: your snippets are in {sourceFiles(files).length} files (
+                    {sourceFiles(files)
+                      .map((file) => file.name)
+                      .join(", ")}
+                    ). Merge them into base.yml to edit and save.
+                  </p>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="mt-2 h-7 text-xs"
+                    onClick={() => setMergeScreenOpen(true)}
+                  >
+                    Merge into one list…
+                  </Button>
+                </Notice>
+              )}
 
               {files && hasProblems && (
                 <Notice tone="error">
                   <p className="font-medium">
                     Saving is off: these match files can't be combined into base.yml
-                    automatically. Nothing has been changed. Fix them by hand, then click Reload.
+                    automatically. Nothing has been changed. Fix them by hand, then reload them from
+                    Settings ({SETTINGS_SHORTCUT}).
                   </p>
                   <ul className="mt-1 list-disc pl-4 space-y-0.5">
                     {files.problems.map((problem) => (
@@ -373,14 +460,14 @@ function App() {
                 </Notice>
               )}
 
-              {files && !hasProblems && files.merge_files.length > 0 && (
+              {files && !readOnly && !hasProblems && files.merge_files.length > 0 && (
                 <Notice tone="info">
                   Showing snippets from{" "}
-                  {[...(files.base ? [files.base] : []), ...files.merge_files]
+                  {sourceFiles(files)
                     .map((file) => file.name)
                     .join(", ")}
                   . Saving moves them all into base.yml. The original files are copied to
-                  match/backup-{localDate()}/ first, then renamed to end in .bak.
+                  match/{backupFolderName}/ first, then renamed to end in .bak.
                 </Notice>
               )}
 
@@ -394,6 +481,7 @@ function App() {
                     snippets={filteredSnippets}
                     selectedId={selectedId}
                     duplicateIds={duplicates.ids}
+                    readOnly={readOnly}
                     onSelectSnippet={setSelectedId}
                     onDeleteSnippet={deleteSnippet}
                   />
@@ -401,7 +489,7 @@ function App() {
                   <div className="flex flex-col items-center justify-center h-full text-muted-foreground text-sm">
                     <FolderOpen className="w-8 h-8 mb-3 opacity-40" />
                     <p>No snippets loaded</p>
-                    <p className="text-xs mt-1 opacity-70">Reload them from Settings (⌘,)</p>
+                    <p className="text-xs mt-1 opacity-70">Reload them from Settings ({SETTINGS_SHORTCUT})</p>
                   </div>
                 )}
               </ScrollArea>
@@ -422,6 +510,7 @@ function App() {
                   <SnippetEditor
                     snippet={selectedSnippet}
                     triggerErrors={duplicates.messages.get(selectedSnippet.id) ?? {}}
+                    readOnly={readOnly}
                     onChange={updateSnippet}
                   />
                 ) : (
@@ -440,10 +529,23 @@ function App() {
         onOpenChange={setSettingsOpen}
         appearance={appearance}
         onChange={changeAppearance}
-        canImport={!!files}
+        canImport={!!files && !readOnly}
         onImport={importFromTextExpander}
         onReload={loadConfigPath}
       />
+      {files && (
+        <MergeDialog
+          open={mergeScreenOpen}
+          files={sourceFiles(files)}
+          backupDir={files.merge_backup}
+          duplicates={duplicates.groups.map(({ trigger, ids }) => ({ trigger, files: ids.map(snippetFile) }))}
+          problems={files.problems}
+          merging={isSaving}
+          error={mergeError}
+          onMerge={mergeNow}
+          onNotNow={closeMergeScreen}
+        />
+      )}
       <Toaster />
     </div>
   );

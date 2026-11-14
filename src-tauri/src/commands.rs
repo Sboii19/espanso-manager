@@ -3,7 +3,8 @@ use serde_yaml::{Mapping, Value};
 use std::path::Path;
 use tauri::command;
 
-#[command]
+// Plain commands run on the main thread; `async` keeps the window responsive while espanso runs.
+#[command(async)]
 pub fn get_espanso_config_path() -> Result<Option<String>, String> {
   match espanso::get_espanso_path() {
     Some(path) => Ok(Some(path.to_string_lossy().to_string())),
@@ -11,9 +12,10 @@ pub fn get_espanso_config_path() -> Result<Option<String>, String> {
   }
 }
 
+/// `today` is the local YYYY-MM-DD date.
 #[command]
-pub fn load_snippets(config_path: String) -> Result<SnippetLibrary, String> {
-  espanso::load_library(Path::new(&config_path))
+pub fn load_snippets(config_path: String, today: String) -> Result<SnippetLibrary, String> {
+  espanso::load_library(Path::new(&config_path), &today)
 }
 
 /// `base` and `merge_files` are what `load_snippets` returned; `today` is the local YYYY-MM-DD date.
@@ -34,7 +36,7 @@ pub fn pause_espanso_in_manager(config_path: String) -> Result<bool, String> {
   espanso::ensure_manager_config(Path::new(&config_path))
 }
 
-#[command]
+#[command(async)]
 pub fn restart_espanso() -> Result<String, String> {
   espanso::restart_espanso_daemon()
 }

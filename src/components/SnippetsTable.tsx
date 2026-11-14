@@ -7,6 +7,7 @@ interface SnippetsTableProps {
   snippets: Snippet[];
   selectedId: number | null;
   duplicateIds: Set<number>;
+  readOnly: boolean;
   onSelectSnippet: (id: number) => void;
   onDeleteSnippet: (id: number) => void;
 }
@@ -15,6 +16,7 @@ export function SnippetsTable({
   snippets,
   selectedId,
   duplicateIds,
+  readOnly,
   onSelectSnippet,
   onDeleteSnippet,
 }: SnippetsTableProps) {
@@ -73,17 +75,19 @@ export function SnippetsTable({
                 </div>
               )}
             </div>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="opacity-0 group-hover:opacity-100 h-7 w-7 shrink-0 text-muted-foreground hover:text-destructive"
-              onClick={(e) => {
-                e.stopPropagation();
-                onDeleteSnippet(id);
-              }}
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </Button>
+            {!readOnly && (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="opacity-0 group-hover:opacity-100 h-7 w-7 shrink-0 text-muted-foreground hover:text-destructive"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDeleteSnippet(id);
+                }}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </Button>
+            )}
           </div>
         );
       })}

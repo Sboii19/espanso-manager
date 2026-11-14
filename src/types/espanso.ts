@@ -22,6 +22,8 @@ export interface EspansoMatch {
 export interface SourceFile {
   name: string;
   fingerprint: string;
+  /** How many snippets were read from it. */
+  snippets: number;
 }
 
 export interface SnippetLibrary {
@@ -29,6 +31,8 @@ export interface SnippetLibrary {
   base: SourceFile | null;
   merge_files: SourceFile[];
   problems: string[];
+  /** The folder saving would back the files up to, when there are `merge_files`. */
+  merge_backup: string | null;
 }
 
 export interface SaveResult {
