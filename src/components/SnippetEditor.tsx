@@ -211,7 +211,7 @@ export function SnippetEditor({ snippet, triggerErrors, onChange }: SnippetEdito
 
 function TriggerError({ message }: { message?: string }) {
   if (!message) return null;
-  return <p className="text-[12px] leading-snug text-red-400">{message}</p>;
+  return <p className="text-[12px] leading-snug text-red-600 dark:text-red-400">{message}</p>;
 }
 
 function OptionRow({

@@ -51,7 +51,7 @@ export function SnippetsTable({
                     isSelected ? "bg-red-500/20" : "bg-red-500/10 hover:bg-red-500/15"
                   )
                 : isSelected
-                  ? "bg-accent text-accent-foreground"
+                  ? "bg-primary/[0.12]"
                   : "hover:bg-accent/40"
             )}
           >
@@ -62,7 +62,7 @@ export function SnippetsTable({
               <div
                 className={cn(
                   "font-mono text-[11px] mt-0.5 truncate",
-                  isDuplicate ? "text-red-400" : "text-muted-foreground/60"
+                  isDuplicate ? "text-red-600 dark:text-red-400" : "text-muted-foreground/60"
                 )}
               >
                 {triggerLine}

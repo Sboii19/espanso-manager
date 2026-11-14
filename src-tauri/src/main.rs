@@ -5,7 +5,8 @@ mod commands;
 mod espanso;
 
 use commands::{
-  get_espanso_config_path, load_snippets, save_match_file, restart_espanso, import_csv_snippets,
+  get_espanso_config_path, load_snippets, save_match_file, pause_espanso_in_manager, restart_espanso,
+  import_csv_snippets,
 };
 
 fn main() {
@@ -17,6 +18,7 @@ fn main() {
       get_espanso_config_path,
       load_snippets,
       save_match_file,
+      pause_espanso_in_manager,
       restart_espanso,
       import_csv_snippets
     ])

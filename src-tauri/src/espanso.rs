@@ -13,6 +13,17 @@ use std::process::Command;
 /// The one match file the app keeps every snippet in.
 pub const BASE_FILE: &str = "base.yml";
 
+/// Espanso can only be switched off per app, not per text field, so this app-specific config
+/// switches it off while Espanso Manager is focused. On macOS Espanso matches `filter_exec`
+/// against the bundle path: `…/espanso-manager.app`, or the binary itself in a dev build.
+const MANAGER_CONFIG_FILE: &str = "espanso-manager.yml";
+const MANAGER_CONFIG: &str = r#"# Added by Espanso Manager so that triggers typed into its editor don't expand.
+# Espanso is switched off only while the Espanso Manager window is focused.
+# To let snippets expand there again, change `enable: false` to `enable: true`.
+filter_exec: 'espanso-manager(\.app|\.exe)?$'
+enable: false
+"#;
+
 /// A match file as the app read it. The fingerprint identifies its exact contents.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct SourceFile {
@@ -453,6 +464,19 @@ fn retired_path(match_dir: &Path, name: &str) -> PathBuf {
   path
 }
 
+/// Creates `config/espanso-manager.yml` unless it exists. Returns whether it was created.
+pub fn ensure_manager_config(config_path: &Path) -> Result<bool, String> {
+  let config_dir = config_path.join("config");
+  let path = config_dir.join(MANAGER_CONFIG_FILE);
+  if path.exists() {
+    return Ok(false);
+  }
+  fs::create_dir_all(&config_dir)
+    .and_then(|()| fs::write(&path, MANAGER_CONFIG))
+    .map_err(|e| format!("Couldn't create {}: {e}", path.display()))?;
+  Ok(true)
+}
+
 pub fn restart_espanso_daemon() -> Result<String, String> {
   // Prefer the macOS app bundle location, fall back to PATH
   let candidates = [
@@ -605,6 +629,32 @@ matches:
     assert!(save_loaded(&config, &library).is_err());
     assert_eq!(read(&config, "other.yml"), other);
     assert!(!config.join("match/backup-2026-11-14").exists());
+    fs::remove_dir_all(&config).unwrap();
+  }
+
+  #[test]
+  fn manager_config_matches_only_this_app_and_is_never_overwritten() {
+    let config = config_with(&[]);
+    assert!(ensure_manager_config(&config).unwrap());
+
+    let path = config.join("config").join(MANAGER_CONFIG_FILE);
+    let settings = yaml(&fs::read_to_string(&path).unwrap());
+    assert_eq!(settings["enable"], Value::Bool(false));
+    let filter = regex::Regex::new(settings["filter_exec"].as_str().unwrap()).unwrap();
+    for exec in [
+      "/Applications/espanso-manager.app",
+      "/Users/me/Projects/espanso-manager/src-tauri/target/debug/espanso-manager",
+      r"C:\Program Files\espanso-manager\espanso-manager.exe",
+    ] {
+      assert!(filter.is_match(exec), "{exec}");
+    }
+    for exec in ["/Applications/Espanso.app", "/Applications/Safari.app", "/usr/local/bin/espanso"] {
+      assert!(!filter.is_match(exec), "{exec}");
+    }
+
+    fs::write(&path, "enable: true\n").unwrap();
+    assert!(!ensure_manager_config(&config).unwrap());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "enable: true\n");
     fs::remove_dir_all(&config).unwrap();
   }
 

@@ -9,10 +9,18 @@ import { useToast } from "@/components/ui/use-toast";
 import { Toaster } from "@/components/ui/toaster";
 import { SnippetsTable } from "@/components/SnippetsTable";
 import { SnippetEditor } from "@/components/SnippetEditor";
+import { SettingsDialog } from "@/components/SettingsDialog";
 import { EspansoMatch, SaveResult, SnippetLibrary } from "@/types/espanso";
 import { Snippet, describeSnippet, findDuplicateTriggers, triggerSlots } from "@/lib/triggers";
+import {
+  Appearance,
+  applyAppearance,
+  applyColors,
+  loadAppearance,
+  saveAppearance,
+} from "@/lib/appearance";
 import { cn } from "@/lib/utils";
-import { FolderOpen, RefreshCw, Save } from "lucide-react";
+import { FolderOpen, RefreshCw, Save, Settings } from "lucide-react";
 
 type LoadedFiles = Omit<SnippetLibrary, "matches">;
 
@@ -30,12 +38,39 @@ function App() {
   const [searchQuery, setSearchQuery] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [appearance, setAppearance] = useState(loadAppearance);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const nextId = useRef(1);
   const { toast } = useToast();
 
   useEffect(() => {
     loadConfigPath();
   }, []);
+
+  useEffect(() => {
+    if (appearance.theme !== "system") return;
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const followSystem = () => applyColors(appearance);
+    media.addEventListener("change", followSystem);
+    return () => media.removeEventListener("change", followSystem);
+  }, [appearance]);
+
+  useEffect(() => {
+    const openSettings = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key === ",") {
+        event.preventDefault();
+        setSettingsOpen(true);
+      }
+    };
+    window.addEventListener("keydown", openSettings);
+    return () => window.removeEventListener("keydown", openSettings);
+  }, []);
+
+  const changeAppearance = (next: Appearance) => {
+    setAppearance(next);
+    saveAppearance(next);
+    applyAppearance(next);
+  };
 
   const withIds = (matches: EspansoMatch[]): Snippet[] =>
     matches.map((match) => ({ id: nextId.current++, match }));
@@ -45,6 +80,7 @@ function App() {
       const path = await invoke<string | null>("get_espanso_config_path");
       if (path) {
         setConfigPath(path);
+        pauseEspansoInThisWindow(path);
         await loadSnippets(path);
       } else {
         toast({
@@ -56,6 +92,25 @@ function App() {
     } catch (error) {
       toast({
         title: "Error",
+        description: String(error),
+        variant: "destructive",
+      });
+    }
+  };
+
+  const pauseEspansoInThisWindow = async (path: string) => {
+    try {
+      const created = await invoke<boolean>("pause_espanso_in_manager", { configPath: path });
+      if (created) {
+        toast({
+          title: "Triggers won't expand in this window",
+          description:
+            "Espanso now pauses while Espanso Manager is focused, so you can type triggers here. It still works in every other app.",
+        });
+      }
+    } catch (error) {
+      toast({
+        title: "Couldn't pause Espanso in this window",
         description: String(error),
         variant: "destructive",
       });
@@ -230,30 +285,28 @@ function App() {
           )}
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={importFromTextExpander}
-            disabled={!files}
-          >
-            Import
-          </Button>
-          <Button variant="ghost" size="sm" onClick={loadConfigPath}>
-            <FolderOpen className="w-3.5 h-3.5 mr-1.5" />
-            Reload
-          </Button>
           <Button variant="ghost" size="sm" onClick={restartEspanso} disabled={!configPath}>
             <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
             Restart
           </Button>
           {(hasProblems || hasDuplicates) && (
-            <span className="text-[11px] text-red-400 px-1">
+            <span className="text-[11px] text-red-600 dark:text-red-400 px-1">
               {hasProblems ? "Files need fixing by hand" : "Fix duplicate triggers to save"}
             </span>
           )}
           <Button size="sm" onClick={saveSnippets} disabled={!canSave}>
             <Save className="w-3.5 h-3.5 mr-1.5" />
             {isSaving ? "Saving…" : "Save"}
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-9 w-9"
+            aria-label="Settings"
+            title="Settings (⌘,)"
+            onClick={() => setSettingsOpen(true)}
+          >
+            <Settings className="w-4 h-4" />
           </Button>
         </div>
       </header>
@@ -349,6 +402,7 @@ function App() {
                   <div className="flex flex-col items-center justify-center h-full text-muted-foreground text-sm">
                     <FolderOpen className="w-8 h-8 mb-3 opacity-40" />
                     <p>No snippets loaded</p>
+                    <p className="text-xs mt-1 opacity-70">Reload them from Settings (⌘,)</p>
                   </div>
                 )}
               </ScrollArea>
@@ -382,6 +436,15 @@ function App() {
         </PanelGroup>
       </div>
 
+      <SettingsDialog
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        appearance={appearance}
+        onChange={changeAppearance}
+        canImport={!!files}
+        onImport={importFromTextExpander}
+        onReload={loadConfigPath}
+      />
       <Toaster />
     </div>
   );
@@ -393,7 +456,7 @@ function Notice({ tone, children }: { tone: "error" | "info"; children: ReactNod
       className={cn(
         "mx-3 mt-3 rounded-md border px-3 py-2 text-[12px] leading-snug max-h-40 overflow-y-auto",
         tone === "error"
-          ? "border-red-500/40 bg-red-500/10 text-red-300"
+          ? "border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300"
           : "border-border/80 bg-accent/40 text-muted-foreground"
       )}
     >

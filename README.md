@@ -9,6 +9,8 @@ A modern, clean GUI for managing Espanso text snippets. Built with Tauri 2.0, Re
 - **Searchable Snippets Table**: Instantly filter snippets by trigger, label, or replacement text
 - **Detail Editor Pane**: Edit triggers (including `triggers:` lists), replacements, labels, and advanced options (word boundaries, case propagation, clipboard mode). Keys the app doesn't edit, and `regex:` snippets, are saved back unchanged.
 - **Resizable Panels**: Drag to resize the two-pane layout to your preference
+- **Settings** (gear button or ⌘,): Import snippets from TextExpander/CSV, reload them from disk, and change the look: 7 themes plus System, an accent color (presets or any color), text size, and corner style. Appearance choices are saved and applied on the next launch.
+- **No Expansion While Editing**: On startup the app adds `config/espanso-manager.yml`, an Espanso app-specific config with `enable: false`, so triggers typed into the editor don't expand. Espanso keeps working in every other app. The file is never overwritten; set `enable: true` in it to undo.
 - **Native Integration**: Read/write Espanso config, restart the daemon directly from the app
 
 ## Tech Stack
@@ -85,6 +87,7 @@ espanso-manager/
 | `get_espanso_config_path`| Returns `~/.config/espanso` if it exists         |
 | `load_snippets`          | Reads every match file in `match/` into one list (`base.yml` first) |
 | `save_match_file`        | Writes all snippets to `match/base.yml`; refuses duplicate triggers; on the first save, backs up and retires the other match files |
+| `pause_espanso_in_manager` | Creates `config/espanso-manager.yml` if missing, so Espanso is off while this app is focused |
 | `restart_espanso`        | Runs `espanso restart` to reload the daemon      |
 | `import_csv_snippets`    | Reads snippets from a TextExpander/CSV export    |
 
@@ -93,7 +96,7 @@ espanso-manager/
 - Clean, minimal interface inspired by TextExpander
 - Two-pane layout: Snippets → Editor
 - Resizable via drag handles between panels
-- Dark mode ready (Tailwind dark variant classes included)
+- Light and dark themes, switched by setting the shadcn CSS variables (`src/lib/appearance.ts`)
 - Toast notifications for save/restart feedback
 
 ## Roadmap Ideas
@@ -103,7 +106,6 @@ espanso-manager/
 - [ ] Syntax highlighting in replacement editor
 - [ ] Variable editor UI for `vars:`
 - [ ] Form snippet builder
-- [ ] Dark mode toggle
 
 ## License
 

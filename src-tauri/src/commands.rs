@@ -28,6 +28,12 @@ pub fn save_match_file(
   espanso::save_library(Path::new(&config_path), matches, base.as_ref(), &merge_files, &today)
 }
 
+/// Returns whether the config that pauses Espanso in this app had to be created.
+#[command]
+pub fn pause_espanso_in_manager(config_path: String) -> Result<bool, String> {
+  espanso::ensure_manager_config(Path::new(&config_path))
+}
+
 #[command]
 pub fn restart_espanso() -> Result<String, String> {
   espanso::restart_espanso_daemon()
