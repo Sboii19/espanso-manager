@@ -1,5 +1,6 @@
-use crate::espanso::{self, MatchFile, EspansoMatch};
-use std::path::PathBuf;
+use crate::espanso::{self, SaveResult, SnippetLibrary, SourceFile};
+use serde_yaml::{Mapping, Value};
+use std::path::Path;
 use tauri::command;
 
 #[command]
@@ -11,32 +12,20 @@ pub fn get_espanso_config_path() -> Result<Option<String>, String> {
 }
 
 #[command]
-pub fn get_match_files(config_path: String) -> Result<Vec<String>, String> {
-  let path = PathBuf::from(config_path);
-  espanso::get_match_files_from_dir(&path)
+pub fn load_snippets(config_path: String) -> Result<SnippetLibrary, String> {
+  espanso::load_library(Path::new(&config_path))
 }
 
+/// `base` and `merge_files` are what `load_snippets` returned; `today` is the local YYYY-MM-DD date.
 #[command]
-pub fn parse_match_file(config_path: String, filename: String) -> Result<MatchFile, String> {
-  let path = PathBuf::from(&config_path).join("match").join(&filename);
-  let content = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-  let (matches, global_vars, filter_title, filter_exec, filter_os) = espanso::parse_match_file_content(&content)?;
-
-  Ok(MatchFile {
-    path: path.to_string_lossy().to_string(),
-    name: filename,
-    matches,
-    global_vars,
-    filter_title,
-    filter_exec,
-    filter_os,
-  })
-}
-
-#[command]
-pub fn save_match_file(match_file: MatchFile) -> Result<(), String> {
-  let path = PathBuf::from(&match_file.path);
-  espanso::save_match_file_content(&path, &match_file)
+pub fn save_match_file(
+  config_path: String,
+  matches: Vec<Value>,
+  base: Option<SourceFile>,
+  merge_files: Vec<SourceFile>,
+  today: String,
+) -> Result<SaveResult, String> {
+  espanso::save_library(Path::new(&config_path), matches, base.as_ref(), &merge_files, &today)
 }
 
 #[command]
@@ -45,7 +34,7 @@ pub fn restart_espanso() -> Result<String, String> {
 }
 
 #[command]
-pub fn import_csv_snippets(path: String) -> Result<Vec<EspansoMatch>, String> {
+pub fn import_csv_snippets(path: String) -> Result<Vec<Value>, String> {
   let mut reader = csv::ReaderBuilder::new()
     .flexible(true)
     .from_path(&path)
@@ -97,22 +86,15 @@ pub fn import_csv_snippets(path: String) -> Result<Vec<EspansoMatch>, String> {
     }
 
     if !trigger.is_empty() {
-      matches.push(EspansoMatch {
-        trigger,
-        replace,
-        label,
-        vars: None,
-        word: None,
-        left_word: None,
-        right_word: None,
-        propagate_case: None,
-        uppercase_style: None,
-        force_clipboard: None,
-        force_mode: None,
-        image_path: None,
-        form: None,
-        form_fields: None,
-      });
+      let mut snippet = Mapping::new();
+      snippet.insert("trigger".into(), trigger.into());
+      if let Some(replace) = replace {
+        snippet.insert("replace".into(), replace.into());
+      }
+      if let Some(label) = label {
+        snippet.insert("label".into(), label.into());
+      }
+      matches.push(Value::Mapping(snippet));
     }
   }
 

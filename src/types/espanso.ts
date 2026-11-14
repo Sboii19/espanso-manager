@@ -1,5 +1,8 @@
+/** One entry of a match file's `matches:` list. Keys the app doesn't edit are saved back unchanged. */
 export interface EspansoMatch {
-  trigger: string;
+  trigger?: string;
+  triggers?: string[];
+  regex?: string;
   replace?: string;
   label?: string;
   vars?: any[];
@@ -13,14 +16,23 @@ export interface EspansoMatch {
   image_path?: string;
   form?: string;
   form_fields?: any;
+  [key: string]: unknown;
 }
 
-export interface MatchFile {
-  path: string;
+export interface SourceFile {
   name: string;
+  fingerprint: string;
+}
+
+export interface SnippetLibrary {
   matches: EspansoMatch[];
-  global_vars?: any[];
-  filter_title?: string;
-  filter_exec?: string;
-  filter_os?: string;
+  base: SourceFile | null;
+  merge_files: SourceFile[];
+  problems: string[];
+}
+
+export interface SaveResult {
+  base: SourceFile;
+  backup_dir: string | null;
+  retired: string[];
 }

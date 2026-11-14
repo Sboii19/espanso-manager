@@ -1,18 +1,20 @@
-import { EspansoMatch } from "@/types/espanso";
+import { Snippet, triggerSlots } from "@/lib/triggers";
 import { Button } from "@/components/ui/button";
 import { Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface SnippetsTableProps {
-  snippets: EspansoMatch[];
-  selectedIndex: number | null;
-  onSelectSnippet: (snippet: EspansoMatch, index: number) => void;
-  onDeleteSnippet: (index: number) => void;
+  snippets: Snippet[];
+  selectedId: number | null;
+  duplicateIds: Set<number>;
+  onSelectSnippet: (id: number) => void;
+  onDeleteSnippet: (id: number) => void;
 }
 
 export function SnippetsTable({
   snippets,
-  selectedIndex,
+  selectedId,
+  duplicateIds,
   onSelectSnippet,
   onDeleteSnippet,
 }: SnippetsTableProps) {
@@ -26,43 +28,65 @@ export function SnippetsTable({
 
   return (
     <div className="py-1">
-      {snippets.map((snippet, index) => (
-        <div
-          key={index}
-          onClick={() => onSelectSnippet(snippet, index)}
-          className={cn(
-            "group flex items-start gap-3 mx-2 px-3 py-2.5 rounded-md cursor-pointer transition-colors",
-            selectedIndex === index
-              ? "bg-accent text-accent-foreground"
-              : "hover:bg-accent/40"
-          )}
-        >
-          <div className="flex-1 min-w-0">
-            <div className="text-sm font-medium truncate">
-              {snippet.label || snippet.replace || snippet.trigger}
-            </div>
-            <div className="font-mono text-[11px] text-muted-foreground/60 mt-0.5 truncate">
-              {snippet.trigger}
-            </div>
-            {snippet.label && snippet.replace && (
-              <div className="text-xs text-muted-foreground/70 mt-1 line-clamp-2 whitespace-pre-wrap">
-                {snippet.replace}
-              </div>
+      {snippets.map(({ id, match }) => {
+        const triggers = triggerSlots(match).map((slot) => slot.text);
+        const triggerLine =
+          triggers.length > 0
+            ? triggers.join("  ·  ")
+            : typeof match.regex === "string"
+              ? `regex: ${match.regex}`
+              : "";
+        const isSelected = selectedId === id;
+        const isDuplicate = duplicateIds.has(id);
+
+        return (
+          <div
+            key={id}
+            onClick={() => onSelectSnippet(id)}
+            className={cn(
+              "group flex items-start gap-3 mx-2 px-3 py-2.5 rounded-md cursor-pointer transition-colors",
+              isDuplicate
+                ? cn(
+                    "ring-1 ring-inset ring-red-500/60",
+                    isSelected ? "bg-red-500/20" : "bg-red-500/10 hover:bg-red-500/15"
+                  )
+                : isSelected
+                  ? "bg-accent text-accent-foreground"
+                  : "hover:bg-accent/40"
             )}
-          </div>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="opacity-0 group-hover:opacity-100 h-7 w-7 shrink-0 text-muted-foreground hover:text-destructive"
-            onClick={(e) => {
-              e.stopPropagation();
-              onDeleteSnippet(index);
-            }}
           >
-            <Trash2 className="w-3.5 h-3.5" />
-          </Button>
-        </div>
-      ))}
+            <div className="flex-1 min-w-0">
+              <div className="text-sm font-medium truncate">
+                {match.label || match.replace || triggerLine}
+              </div>
+              <div
+                className={cn(
+                  "font-mono text-[11px] mt-0.5 truncate",
+                  isDuplicate ? "text-red-400" : "text-muted-foreground/60"
+                )}
+              >
+                {triggerLine}
+              </div>
+              {match.label && match.replace && (
+                <div className="text-xs text-muted-foreground/70 mt-1 line-clamp-2 whitespace-pre-wrap">
+                  {match.replace}
+                </div>
+              )}
+            </div>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="opacity-0 group-hover:opacity-100 h-7 w-7 shrink-0 text-muted-foreground hover:text-destructive"
+              onClick={(e) => {
+                e.stopPropagation();
+                onDeleteSnippet(id);
+              }}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </Button>
+          </div>
+        );
+      })}
     </div>
   );
 }

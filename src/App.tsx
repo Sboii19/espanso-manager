@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo, useRef, ReactNode } from "react";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -7,33 +7,45 @@ import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useToast } from "@/components/ui/use-toast";
 import { Toaster } from "@/components/ui/toaster";
-import { SnippetGroups } from "@/components/SnippetGroups";
 import { SnippetsTable } from "@/components/SnippetsTable";
 import { SnippetEditor } from "@/components/SnippetEditor";
-import { MatchFile, EspansoMatch } from "@/types/espanso";
+import { EspansoMatch, SaveResult, SnippetLibrary } from "@/types/espanso";
+import { Snippet, describeSnippet, findDuplicateTriggers, triggerSlots } from "@/lib/triggers";
+import { cn } from "@/lib/utils";
 import { FolderOpen, RefreshCw, Save } from "lucide-react";
+
+type LoadedFiles = Omit<SnippetLibrary, "matches">;
+
+function localDate() {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
 
 function App() {
   const [configPath, setConfigPath] = useState<string | null>(null);
-  const [matchFiles, setMatchFiles] = useState<string[]>([]);
-  const [selectedFile, setSelectedFile] = useState<string | null>(null);
-  const [currentMatchFile, setCurrentMatchFile] = useState<MatchFile | null>(null);
+  const [files, setFiles] = useState<LoadedFiles | null>(null);
+  const [snippets, setSnippets] = useState<Snippet[]>([]);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedSnippet, setSelectedSnippet] = useState<EspansoMatch | null>(null);
-  const [selectedSnippetIndex, setSelectedSnippetIndex] = useState<number | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const nextId = useRef(1);
   const { toast } = useToast();
 
   useEffect(() => {
     loadConfigPath();
   }, []);
 
+  const withIds = (matches: EspansoMatch[]): Snippet[] =>
+    matches.map((match) => ({ id: nextId.current++, match }));
+
   const loadConfigPath = async () => {
     try {
       const path = await invoke<string | null>("get_espanso_config_path");
       if (path) {
         setConfigPath(path);
-        await loadMatchFiles(path);
+        await loadSnippets(path);
       } else {
         toast({
           title: "Espanso not found",
@@ -50,36 +62,19 @@ function App() {
     }
   };
 
-  const loadMatchFiles = async (path: string) => {
-    try {
-      const files = await invoke<string[]>("get_match_files", { configPath: path });
-      setMatchFiles(files);
-    } catch (error) {
-      toast({
-        title: "Error loading match files",
-        description: String(error),
-        variant: "destructive",
-      });
-    }
-  };
-
-  const loadMatchFile = async (filename: string) => {
-    if (!configPath) return;
-
+  const loadSnippets = async (path: string) => {
     setIsLoading(true);
     try {
-      const matchFile = await invoke<MatchFile>("parse_match_file", {
-        configPath,
-        filename,
+      const { matches, ...loaded } = await invoke<SnippetLibrary>("load_snippets", {
+        configPath: path,
       });
-      setCurrentMatchFile(matchFile);
-      setSelectedFile(filename);
-      setSelectedSnippet(null);
-      setSelectedSnippetIndex(null);
+      setFiles(loaded);
+      setSnippets(withIds(matches));
+      setSelectedId(null);
       setSearchQuery("");
     } catch (error) {
       toast({
-        title: "Error loading file",
+        title: "Error loading snippets",
         description: String(error),
         variant: "destructive",
       });
@@ -88,14 +83,29 @@ function App() {
     }
   };
 
-  const saveCurrentFile = async () => {
-    if (!currentMatchFile) return;
+  const duplicates = useMemo(() => findDuplicateTriggers(snippets), [snippets]);
+  const hasProblems = !!files && files.problems.length > 0;
+  const hasDuplicates = duplicates.groups.length > 0;
+  const canSave = !!files && !hasProblems && !hasDuplicates && !isSaving;
 
+  const saveSnippets = async () => {
+    if (!configPath || !files || !canSave) return;
+
+    setIsSaving(true);
     try {
-      await invoke("save_match_file", { matchFile: currentMatchFile });
+      const result = await invoke<SaveResult>("save_match_file", {
+        configPath,
+        matches: snippets.map((snippet) => snippet.match),
+        base: files.base,
+        mergeFiles: files.merge_files,
+        today: localDate(),
+      });
+      setFiles((current) => current && { ...current, base: result.base, merge_files: [] });
       toast({
         title: "Saved",
-        description: `${currentMatchFile.name} has been saved successfully.`,
+        description: result.backup_dir
+          ? `All snippets are now in base.yml. Originals backed up to match/${result.backup_dir}/, and ${result.retired.join(", ")} will no longer load.`
+          : "base.yml has been saved successfully.",
       });
     } catch (error) {
       toast({
@@ -103,6 +113,8 @@ function App() {
         description: String(error),
         variant: "destructive",
       });
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -136,8 +148,8 @@ function App() {
       });
       console.log("Dialog result:", selected);
 
-      if (!selected || !currentMatchFile) {
-        console.log("Early return - no file or no match file loaded");
+      if (!selected || !files) {
+        console.log("Early return - no file or no snippets loaded");
         return;
       }
 
@@ -154,8 +166,8 @@ function App() {
         return;
       }
 
-      const newMatches = [...currentMatchFile.matches, ...imported];
-      setCurrentMatchFile({ ...currentMatchFile, matches: newMatches });
+      const added = withIds(imported);
+      setSnippets((current) => [...current, ...added]);
 
       toast({
         title: "Import successful",
@@ -171,66 +183,39 @@ function App() {
     }
   };
 
-  const filteredSnippets = currentMatchFile?.matches.filter((snippet) => {
-    const query = searchQuery.toLowerCase();
-    return (
-      snippet.trigger.toLowerCase().includes(query) ||
-      (snippet.replace && snippet.replace.toLowerCase().includes(query)) ||
-      (snippet.label && snippet.label.toLowerCase().includes(query))
+  const query = searchQuery.toLowerCase();
+  const filteredSnippets = snippets.filter(({ match }) => {
+    if (!query) return true;
+    const fields = [...triggerSlots(match).map((slot) => slot.text), match.regex, match.replace, match.label];
+    return fields.some((field) => typeof field === "string" && field.toLowerCase().includes(query));
+  });
+
+  const selectedSnippet = snippets.find((snippet) => snippet.id === selectedId) ?? null;
+
+  const updateSnippet = (id: number, updated: EspansoMatch) => {
+    setSnippets((current) =>
+      current.map((snippet) => (snippet.id === id ? { ...snippet, match: updated } : snippet))
     );
-  }) || [];
-
-  const updateSnippet = (index: number, updatedSnippet: EspansoMatch) => {
-    if (!currentMatchFile) return;
-
-    const newMatches = [...currentMatchFile.matches];
-    newMatches[index] = updatedSnippet;
-
-    setCurrentMatchFile({
-      ...currentMatchFile,
-      matches: newMatches,
-    });
-
-    if (selectedSnippetIndex === index) {
-      setSelectedSnippet(updatedSnippet);
-    }
   };
 
   const addNewSnippet = () => {
-    if (!currentMatchFile) return;
+    if (!files) return;
 
-    const newSnippet: EspansoMatch = {
-      trigger: ":new:",
-      replace: "",
-      label: "New snippet",
-    };
-
-    const newMatches = [...currentMatchFile.matches, newSnippet];
-    setCurrentMatchFile({
-      ...currentMatchFile,
-      matches: newMatches,
-    });
-
-    const newIndex = newMatches.length - 1;
-    setSelectedSnippet(newSnippet);
-    setSelectedSnippetIndex(newIndex);
+    const [added] = withIds([{ trigger: ":new:", replace: "", label: "New snippet" }]);
+    setSnippets((current) => [...current, added]);
+    setSelectedId(added.id);
   };
 
-  const deleteSnippet = (index: number) => {
-    if (!currentMatchFile) return;
-
-    const newMatches = currentMatchFile.matches.filter((_, i) => i !== index);
-    setCurrentMatchFile({
-      ...currentMatchFile,
-      matches: newMatches,
-    });
-
-    if (selectedSnippetIndex === index) {
-      setSelectedSnippet(null);
-      setSelectedSnippetIndex(null);
-    } else if (selectedSnippetIndex !== null && selectedSnippetIndex > index) {
-      setSelectedSnippetIndex(selectedSnippetIndex - 1);
+  const deleteSnippet = (id: number) => {
+    setSnippets((current) => current.filter((snippet) => snippet.id !== id));
+    if (selectedId === id) {
+      setSelectedId(null);
     }
+  };
+
+  const snippetName = (id: number) => {
+    const match = snippets.find((snippet) => snippet.id === id)?.match;
+    return (match && describeSnippet(match)) ?? "untitled snippet";
   };
 
   return (
@@ -249,7 +234,7 @@ function App() {
             variant="ghost"
             size="sm"
             onClick={importFromTextExpander}
-            disabled={!currentMatchFile}
+            disabled={!files}
           >
             Import
           </Button>
@@ -261,35 +246,21 @@ function App() {
             <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
             Restart
           </Button>
-          <Button size="sm" onClick={saveCurrentFile} disabled={!currentMatchFile}>
+          {(hasProblems || hasDuplicates) && (
+            <span className="text-[11px] text-red-400 px-1">
+              {hasProblems ? "Files need fixing by hand" : "Fix duplicate triggers to save"}
+            </span>
+          )}
+          <Button size="sm" onClick={saveSnippets} disabled={!canSave}>
             <Save className="w-3.5 h-3.5 mr-1.5" />
-            Save
+            {isSaving ? "Saving…" : "Save"}
           </Button>
         </div>
       </header>
 
       <div className="flex-1 overflow-hidden min-h-0">
         <PanelGroup direction="horizontal">
-          <Panel defaultSize={20} minSize={15} maxSize={30}>
-            <div className="h-full border-r border-border/80 flex flex-col min-h-0">
-              <div className="px-4 py-3 border-b border-border/80">
-                <div className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
-                  Groups
-                </div>
-              </div>
-              <ScrollArea className="flex-1">
-                <SnippetGroups
-                  files={matchFiles}
-                  selectedFile={selectedFile}
-                  onSelectFile={loadMatchFile}
-                />
-              </ScrollArea>
-            </div>
-          </Panel>
-
-          <PanelResizeHandle className="w-px bg-border/80 hover:bg-foreground/30 transition-colors" />
-
-          <Panel defaultSize={45} minSize={30}>
+          <Panel defaultSize={55} minSize={30}>
             <div className="h-full flex flex-col border-r border-border/80 min-h-0">
               <div className="px-3 py-2.5 border-b border-border/80 flex items-center gap-2">
                 <div className="flex-1">
@@ -300,30 +271,84 @@ function App() {
                     className="h-8"
                   />
                 </div>
-                <Button size="sm" onClick={addNewSnippet} disabled={!currentMatchFile}>
+                <Button size="sm" onClick={addNewSnippet} disabled={!files}>
                   Add
                 </Button>
               </div>
+
+              {files && hasProblems && (
+                <Notice tone="error">
+                  <p className="font-medium">
+                    Saving is off: these match files can't be combined into base.yml
+                    automatically. Nothing has been changed. Fix them by hand, then click Reload.
+                  </p>
+                  <ul className="mt-1 list-disc pl-4 space-y-0.5">
+                    {files.problems.map((problem) => (
+                      <li key={problem}>{problem}</li>
+                    ))}
+                  </ul>
+                </Notice>
+              )}
+
+              {hasDuplicates && (
+                <Notice tone="error">
+                  <p className="font-medium">
+                    {duplicates.groups.length === 1
+                      ? "1 trigger is used more than once."
+                      : `${duplicates.groups.length} triggers are used more than once.`}{" "}
+                    Saving is off until each trigger is used once.
+                  </p>
+                  <ul className="mt-1 space-y-0.5">
+                    {duplicates.groups.map(({ trigger, ids }) => (
+                      <li key={trigger}>
+                        <span className="font-mono">{trigger}</span>
+                        {" — "}
+                        {ids.map((id, i) => (
+                          <span key={id}>
+                            {i > 0 && ", "}
+                            <button
+                              type="button"
+                              onClick={() => setSelectedId(id)}
+                              className="underline-offset-2 hover:underline"
+                            >
+                              {snippetName(id)}
+                            </button>
+                          </span>
+                        ))}
+                      </li>
+                    ))}
+                  </ul>
+                </Notice>
+              )}
+
+              {files && !hasProblems && files.merge_files.length > 0 && (
+                <Notice tone="info">
+                  Showing snippets from{" "}
+                  {[...(files.base ? [files.base] : []), ...files.merge_files]
+                    .map((file) => file.name)
+                    .join(", ")}
+                  . Saving moves them all into base.yml. The original files are copied to
+                  match/backup-{localDate()}/ first, then renamed to end in .bak.
+                </Notice>
+              )}
 
               <ScrollArea className="flex-1">
                 {isLoading ? (
                   <div className="flex items-center justify-center h-full text-muted-foreground text-sm">
                     Loading…
                   </div>
-                ) : currentMatchFile ? (
+                ) : files ? (
                   <SnippetsTable
                     snippets={filteredSnippets}
-                    selectedIndex={selectedSnippetIndex}
-                    onSelectSnippet={(snippet, index) => {
-                      setSelectedSnippet(snippet);
-                      setSelectedSnippetIndex(index);
-                    }}
+                    selectedId={selectedId}
+                    duplicateIds={duplicates.ids}
+                    onSelectSnippet={setSelectedId}
                     onDeleteSnippet={deleteSnippet}
                   />
                 ) : (
                   <div className="flex flex-col items-center justify-center h-full text-muted-foreground text-sm">
                     <FolderOpen className="w-8 h-8 mb-3 opacity-40" />
-                    <p>Select a group</p>
+                    <p>No snippets loaded</p>
                   </div>
                 )}
               </ScrollArea>
@@ -332,7 +357,7 @@ function App() {
 
           <PanelResizeHandle className="w-px bg-border/80 hover:bg-foreground/30 transition-colors" />
 
-          <Panel defaultSize={35} minSize={25}>
+          <Panel defaultSize={45} minSize={25}>
             <div className="h-full flex flex-col min-h-0">
               <div className="px-4 py-3 border-b border-border/80">
                 <div className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
@@ -340,10 +365,11 @@ function App() {
                 </div>
               </div>
               <ScrollArea className="flex-1">
-                {selectedSnippet !== null && selectedSnippetIndex !== null && currentMatchFile ? (
+                {selectedSnippet ? (
                   <SnippetEditor
-                    snippet={selectedSnippet}
-                    onChange={(updated) => updateSnippet(selectedSnippetIndex, updated)}
+                    snippet={selectedSnippet.match}
+                    triggerErrors={duplicates.messages.get(selectedSnippet.id) ?? {}}
+                    onChange={(updated) => updateSnippet(selectedSnippet.id, updated)}
                   />
                 ) : (
                   <div className="flex flex-col items-center justify-center h-full text-muted-foreground text-sm p-8 text-center">
@@ -357,6 +383,21 @@ function App() {
       </div>
 
       <Toaster />
+    </div>
+  );
+}
+
+function Notice({ tone, children }: { tone: "error" | "info"; children: ReactNode }) {
+  return (
+    <div
+      className={cn(
+        "mx-3 mt-3 rounded-md border px-3 py-2 text-[12px] leading-snug max-h-40 overflow-y-auto",
+        tone === "error"
+          ? "border-red-500/40 bg-red-500/10 text-red-300"
+          : "border-border/80 bg-accent/40 text-muted-foreground"
+      )}
+    >
+      {children}
     </div>
   );
 }

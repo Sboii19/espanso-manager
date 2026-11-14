@@ -5,8 +5,7 @@ mod commands;
 mod espanso;
 
 use commands::{
-  get_espanso_config_path, get_match_files, parse_match_file, save_match_file, restart_espanso,
-  import_csv_snippets,
+  get_espanso_config_path, load_snippets, save_match_file, restart_espanso, import_csv_snippets,
 };
 
 fn main() {
@@ -16,8 +15,7 @@ fn main() {
     .plugin(tauri_plugin_shell::init())
     .invoke_handler(tauri::generate_handler![
       get_espanso_config_path,
-      get_match_files,
-      parse_match_file,
+      load_snippets,
       save_match_file,
       restart_espanso,
       import_csv_snippets

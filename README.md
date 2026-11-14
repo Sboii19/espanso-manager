@@ -4,10 +4,11 @@ A modern, clean GUI for managing Espanso text snippets. Built with Tauri 2.0, Re
 
 ## Features
 
-- **Sidebar Navigation**: Browse snippet groups mapped directly to Espanso `.yml` match files
+- **One Snippet List**: Every snippet lives in `match/base.yml`. Other `.yml`/`.yaml` files in `match/` are shown in the same list and moved into `base.yml` on the first save, after copying them and `base.yml` to `match/backup-YYYY-MM-DD/` (as `.bak` files, so Espanso doesn't load the copies) and renaming each moved file to end in `.bak`. `match/packages` and `_`-prefixed files are left alone.
+- **No Duplicate Triggers**: A trigger used twice (compared after trimming, case-sensitive) is flagged in the editor and the list, and Save stays off until it's fixed. The save command refuses duplicates too.
 - **Searchable Snippets Table**: Instantly filter snippets by trigger, label, or replacement text
-- **Detail Editor Pane**: Edit triggers, replacements, labels, and advanced options (word boundaries, case propagation, clipboard mode)
-- **Resizable Panels**: Drag to resize the three-pane layout to your preference
+- **Detail Editor Pane**: Edit triggers (including `triggers:` lists), replacements, labels, and advanced options (word boundaries, case propagation, clipboard mode). Keys the app doesn't edit, and `regex:` snippets, are saved back unchanged.
+- **Resizable Panels**: Drag to resize the two-pane layout to your preference
 - **Native Integration**: Read/write Espanso config, restart the daemon directly from the app
 
 ## Tech Stack
@@ -59,9 +60,9 @@ espanso-manager/
 ├── src/                    # React frontend
 │   ├── components/
 │   │   ├── ui/            # shadcn/ui primitives
-│   │   ├── SnippetGroups.tsx
 │   │   ├── SnippetsTable.tsx
 │   │   └── SnippetEditor.tsx
+│   ├── lib/               # trigger helpers, duplicate detection
 │   ├── types/
 │   ├── App.tsx
 │   └── main.tsx
@@ -82,15 +83,15 @@ espanso-manager/
 | Command                  | Description                                      |
 |--------------------------|--------------------------------------------------|
 | `get_espanso_config_path`| Returns `~/.config/espanso` if it exists         |
-| `get_match_files`        | Lists all `.yml`/`.yaml` files in `match/`       |
-| `parse_match_file`       | Reads and parses a match file into structured data |
-| `save_match_file`        | Writes updated match data back to YAML           |
+| `load_snippets`          | Reads every match file in `match/` into one list (`base.yml` first) |
+| `save_match_file`        | Writes all snippets to `match/base.yml`; refuses duplicate triggers; on the first save, backs up and retires the other match files |
 | `restart_espanso`        | Runs `espanso restart` to reload the daemon      |
+| `import_csv_snippets`    | Reads snippets from a TextExpander/CSV export    |
 
 ## Design Notes
 
 - Clean, minimal interface inspired by TextExpander
-- Three-pane layout: Groups → Snippets → Editor
+- Two-pane layout: Snippets → Editor
 - Resizable via drag handles between panels
 - Dark mode ready (Tailwind dark variant classes included)
 - Toast notifications for save/restart feedback

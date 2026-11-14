@@ -1,23 +1,34 @@
 import { useRef } from "react";
 import { EspansoMatch } from "@/types/espanso";
+import { triggerText } from "@/lib/triggers";
+import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Separator } from "@/components/ui/separator";
-import { CornerDownLeft } from "lucide-react";
+import { CornerDownLeft, X } from "lucide-react";
 
 interface SnippetEditorProps {
   snippet: EspansoMatch;
+  /** Duplicate-trigger messages by trigger slot key ("trigger" or "triggers.<index>"). */
+  triggerErrors: Record<string, string>;
   onChange: (snippet: EspansoMatch) => void;
 }
 
-export function SnippetEditor({ snippet, onChange }: SnippetEditorProps) {
+const invalidInput = "border-red-500/70 focus-visible:ring-red-500/50";
+
+export function SnippetEditor({ snippet, triggerErrors, onChange }: SnippetEditorProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  const updateField = (field: keyof EspansoMatch, value: any) => {
+  const updateField = (field: string, value: unknown) => {
     onChange({ ...snippet, [field]: value });
   };
+
+  const triggerList = Array.isArray(snippet.triggers) ? snippet.triggers : null;
+  const hasRegex = typeof snippet.regex === "string";
+  const showSingleTrigger = snippet.trigger !== undefined || (!triggerList && !hasRegex);
 
   const insertLineBreak = () => {
     const textarea = textareaRef.current;
@@ -38,14 +49,73 @@ export function SnippetEditor({ snippet, onChange }: SnippetEditorProps) {
   return (
     <div className="p-5 space-y-5">
       <div className="space-y-1.5">
-        <Label htmlFor="trigger">Trigger</Label>
-        <Input
-          id="trigger"
-          value={snippet.trigger}
-          onChange={(e) => updateField("trigger", e.target.value)}
-          placeholder=":trigger:"
-          className="font-mono h-9"
-        />
+        {showSingleTrigger && (
+          <>
+            <Label htmlFor="trigger">Trigger</Label>
+            <Input
+              id="trigger"
+              value={triggerText(snippet.trigger) ?? ""}
+              onChange={(e) => updateField("trigger", e.target.value)}
+              placeholder=":trigger:"
+              aria-invalid={!!triggerErrors.trigger}
+              className={cn("font-mono h-9", triggerErrors.trigger && invalidInput)}
+            />
+            <TriggerError message={triggerErrors.trigger} />
+          </>
+        )}
+        {triggerList && (
+          <>
+            <Label>Triggers</Label>
+            {triggerList.map((value, index) => {
+              const error = triggerErrors[`triggers.${index}`];
+              return (
+                <div key={index} className="space-y-1.5">
+                  <div className="flex items-center gap-1.5">
+                    <Input
+                      value={triggerText(value) ?? ""}
+                      onChange={(e) =>
+                        updateField(
+                          "triggers",
+                          triggerList.map((item, i) => (i === index ? e.target.value : item))
+                        )
+                      }
+                      aria-invalid={!!error}
+                      className={cn("font-mono h-9", error && invalidInput)}
+                    />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label="Remove trigger"
+                      disabled={triggerList.length < 2}
+                      onClick={() =>
+                        updateField(
+                          "triggers",
+                          triggerList.filter((_, i) => i !== index)
+                        )
+                      }
+                      className="h-9 w-9 shrink-0 text-muted-foreground hover:text-foreground"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </Button>
+                  </div>
+                  <TriggerError message={error} />
+                </div>
+              );
+            })}
+          </>
+        )}
+        {hasRegex && (
+          <>
+            <Label htmlFor="regex">Regex</Label>
+            <Input
+              id="regex"
+              value={snippet.regex}
+              onChange={(e) => updateField("regex", e.target.value)}
+              className="font-mono h-9"
+            />
+          </>
+        )}
         <p className="text-[11px] text-muted-foreground">
           Case-sensitive · <span className="font-mono">:post</span> ≠{" "}
           <span className="font-mono">:Post</span>
@@ -137,6 +207,11 @@ export function SnippetEditor({ snippet, onChange }: SnippetEditorProps) {
       )}
     </div>
   );
+}
+
+function TriggerError({ message }: { message?: string }) {
+  if (!message) return null;
+  return <p className="text-[12px] leading-snug text-red-400">{message}</p>;
 }
 
 function OptionRow({
