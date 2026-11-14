@@ -3,6 +3,8 @@ import { EspansoMatch } from "@/types/espanso";
 export interface Snippet {
   id: number;
   match: EspansoMatch;
+  /** `force_mode: clipboard` is there because of line breaks, so it goes away with them. */
+  autoForceMode?: boolean;
 }
 
 export interface TriggerSlot {

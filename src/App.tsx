@@ -12,6 +12,7 @@ import { SnippetEditor } from "@/components/SnippetEditor";
 import { SettingsDialog } from "@/components/SettingsDialog";
 import { EspansoMatch, SaveResult, SnippetLibrary } from "@/types/espanso";
 import { Snippet, describeSnippet, findDuplicateTriggers, triggerSlots } from "@/lib/triggers";
+import { loadedForceModeIsAuto, matchForSaving } from "@/lib/lineBreaks";
 import {
   Appearance,
   applyAppearance,
@@ -73,7 +74,7 @@ function App() {
   };
 
   const withIds = (matches: EspansoMatch[]): Snippet[] =>
-    matches.map((match) => ({ id: nextId.current++, match }));
+    matches.map((match) => ({ id: nextId.current++, match, autoForceMode: loadedForceModeIsAuto(match) }));
 
   const loadConfigPath = async () => {
     try {
@@ -150,7 +151,7 @@ function App() {
     try {
       const result = await invoke<SaveResult>("save_match_file", {
         configPath,
-        matches: snippets.map((snippet) => snippet.match),
+        matches: snippets.map(({ match, autoForceMode }) => matchForSaving(match, !!autoForceMode)),
         base: files.base,
         mergeFiles: files.merge_files,
         today: localDate(),
@@ -247,10 +248,8 @@ function App() {
 
   const selectedSnippet = snippets.find((snippet) => snippet.id === selectedId) ?? null;
 
-  const updateSnippet = (id: number, updated: EspansoMatch) => {
-    setSnippets((current) =>
-      current.map((snippet) => (snippet.id === id ? { ...snippet, match: updated } : snippet))
-    );
+  const updateSnippet = (updated: Snippet) => {
+    setSnippets((current) => current.map((snippet) => (snippet.id === updated.id ? updated : snippet)));
   };
 
   const addNewSnippet = () => {
@@ -421,9 +420,9 @@ function App() {
               <ScrollArea className="flex-1">
                 {selectedSnippet ? (
                   <SnippetEditor
-                    snippet={selectedSnippet.match}
+                    snippet={selectedSnippet}
                     triggerErrors={duplicates.messages.get(selectedSnippet.id) ?? {}}
-                    onChange={(updated) => updateSnippet(selectedSnippet.id, updated)}
+                    onChange={updateSnippet}
                   />
                 ) : (
                   <div className="flex flex-col items-center justify-center h-full text-muted-foreground text-sm p-8 text-center">
