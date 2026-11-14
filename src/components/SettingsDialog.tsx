@@ -17,11 +17,19 @@ import {
   TEXT_SIZES,
   THEMES,
   Theme,
+  ThemeGroup,
   resolveTheme,
   themeById,
+  themeGroup,
 } from "@/lib/appearance";
 import { cn } from "@/lib/utils";
 import { Check, Plus } from "lucide-react";
+
+const THEME_GROUPS: { group: ThemeGroup; label: string }[] = [
+  { group: "light", label: "Light" },
+  { group: "dark", label: "Dark" },
+  { group: "vivid", label: "Vivid · glows, gradients and backdrops" },
+];
 
 interface SettingsDialogProps {
   open: boolean;
@@ -47,7 +55,10 @@ export function SettingsDialog({
     onOpenChange(false);
     action();
   };
-  const themeAccent = `hsl(${resolveTheme(appearance.theme).colors.primary})`;
+  const currentTheme = resolveTheme(appearance.theme);
+  const themeAccent = currentTheme.effects?.gradient
+    ? `linear-gradient(135deg, hsl(${currentTheme.colors.primary}), hsl(${currentTheme.effects.gradient}))`
+    : `hsl(${currentTheme.colors.primary})`;
   const customAccent =
     appearance.accent !== null && !ACCENTS.some((accent) => accent.hex === appearance.accent)
       ? appearance.accent
@@ -55,7 +66,7 @@ export function SettingsDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl max-h-[94vh] overflow-y-auto gap-5">
+      <DialogContent className="max-w-3xl max-h-[94vh] overflow-y-auto gap-5">
         <DialogHeader>
           <DialogTitle>Settings</DialogTitle>
           <DialogDescription>Import or reload snippets, and choose how Espanso Manager looks.</DialogDescription>
@@ -80,28 +91,37 @@ export function SettingsDialog({
         </Section>
 
         <Section title="Theme">
-          <div className="grid grid-cols-4 gap-2.5">
-            <ThemeCard
-              name="System"
-              selected={appearance.theme === "system"}
-              onSelect={() => update({ theme: "system" })}
-            >
-              <div className="relative">
-                <ThemePreview theme={themeById("light")} />
-                <div className="absolute inset-0" style={{ clipPath: "inset(0 0 0 50%)" }}>
-                  <ThemePreview theme={themeById("midnight")} />
+          <div className="space-y-3">
+            {THEME_GROUPS.map(({ group, label }) => (
+              <div key={group} className="space-y-1.5">
+                <div className="text-xs text-muted-foreground">{label}</div>
+                <div className="grid grid-cols-5 gap-2.5">
+                  {group === "light" && (
+                    <ThemeCard
+                      name="System"
+                      selected={appearance.theme === "system"}
+                      onSelect={() => update({ theme: "system" })}
+                    >
+                      <div className="relative">
+                        <ThemePreview theme={themeById("light")} />
+                        <div className="absolute inset-0" style={{ clipPath: "inset(0 0 0 50%)" }}>
+                          <ThemePreview theme={themeById("midnight")} />
+                        </div>
+                      </div>
+                    </ThemeCard>
+                  )}
+                  {THEMES.filter((theme) => themeGroup(theme) === group).map((theme) => (
+                    <ThemeCard
+                      key={theme.id}
+                      name={theme.name}
+                      selected={appearance.theme === theme.id}
+                      onSelect={() => update({ theme: theme.id })}
+                    >
+                      <ThemePreview theme={theme} />
+                    </ThemeCard>
+                  ))}
                 </div>
               </div>
-            </ThemeCard>
-            {THEMES.map((theme) => (
-              <ThemeCard
-                key={theme.id}
-                name={theme.name}
-                selected={appearance.theme === theme.id}
-                onSelect={() => update({ theme: theme.id })}
-              >
-                <ThemePreview theme={theme} />
-              </ThemeCard>
             ))}
           </div>
         </Section>
@@ -237,31 +257,58 @@ function ThemeCard({
       )}
     >
       {children}
-      <div className="flex items-center justify-between px-0.5 pt-1.5 text-xs">
-        <span className={selected ? "font-medium" : "text-muted-foreground"}>{name}</span>
-        {selected && <Check className="w-3.5 h-3.5" />}
+      <div className="flex items-center justify-between gap-1 px-0.5 pt-1.5 text-xs">
+        <span className={cn("truncate", selected ? "font-medium" : "text-muted-foreground")}>{name}</span>
+        {selected && <Check className="w-3.5 h-3.5 shrink-0" />}
       </div>
     </button>
   );
 }
 
 function ThemePreview({ theme }: { theme: Theme }) {
-  const color = (name: ColorName) => `hsl(${theme.colors[name]})`;
+  const color = (name: ColorName, alpha = 1) => `hsl(${theme.colors[name]} / ${alpha})`;
+  const effects = theme.effects ?? {};
   return (
     <div
-      className="h-14 rounded-md border overflow-hidden flex"
-      style={{ background: color("background"), borderColor: color("border") }}
+      className="relative h-14 rounded-md border overflow-hidden flex"
+      style={{
+        backgroundColor: color("background"),
+        backgroundImage: effects.backdrop,
+        borderColor: color("border"),
+      }}
     >
       <div className="w-1/2 p-1.5 space-y-1 border-r" style={{ borderColor: color("border") }}>
         <div className="h-1.5 w-3/4 rounded-full" style={{ background: color("foreground") }} />
         <div className="h-1.5 w-1/2 rounded-full" style={{ background: color("muted-foreground") }} />
-        <div className="h-3 rounded-sm" style={{ background: color("accent") }} />
+        <div
+          className="h-3 rounded-sm"
+          style={{
+            background: color("accent"),
+            boxShadow: effects.glow ? `inset 0 0 0 1px ${color("primary", 0.5)}` : undefined,
+          }}
+        />
         <div className="h-1.5 w-2/3 rounded-full" style={{ background: color("muted-foreground") }} />
       </div>
       <div className="flex-1 p-1.5 flex flex-col justify-between">
         <div className="h-2.5 rounded-sm border" style={{ borderColor: color("border") }} />
-        <div className="self-end h-3 w-7 rounded-sm" style={{ background: color("primary") }} />
+        <div
+          className="self-end h-3 w-7 rounded-sm"
+          style={{
+            background: effects.gradient
+              ? `linear-gradient(135deg, ${color("primary")}, hsl(${effects.gradient}))`
+              : color("primary"),
+            boxShadow: effects.glow ? `0 0 8px ${color("primary", 0.8)}` : undefined,
+          }}
+        />
       </div>
+      {effects.scanlines && (
+        <div
+          className="absolute inset-0 pointer-events-none"
+          style={{
+            background: `repeating-linear-gradient(to bottom, ${color("foreground", 0.1)} 0 1px, transparent 1px 3px)`,
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -335,7 +335,7 @@ function App() {
   const backupFolderName = files?.merge_backup?.split(/[\\/]/).pop();
 
   return (
-    <div className="h-screen flex flex-col bg-background text-foreground">
+    <div className="h-screen flex flex-col text-foreground">
       <header className="border-b border-border/80 px-4 py-2.5 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0">
           <div className="font-semibold tracking-tight shrink-0">Espanso Manager</div>

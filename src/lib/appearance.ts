@@ -28,8 +28,34 @@ export interface Theme {
   dark: boolean;
   /** HSL channels such as "210 40% 98%", the format index.css and tailwind.config.js use. */
   colors: Record<ColorName, string>;
+  /** Only vivid themes have these. index.css draws them from the `fx-*` classes applyColors sets. */
+  effects?: ThemeEffects;
 }
 
+export interface ThemeEffects {
+  /** The color buttons and switches fade to from the primary color. */
+  gradient?: string;
+  /** Accents, the selected snippet and focus outlines glow. */
+  glow?: boolean;
+  /** CSS background images painted behind the whole window. */
+  backdrop?: string;
+  /** Text fields and dialogs are frosted glass over the backdrop. */
+  glass?: boolean;
+  /** The whole interface uses a monospace font. */
+  mono?: boolean;
+  /** Faint scan lines over the window, like an old monitor. */
+  scanlines?: boolean;
+}
+
+export type ThemeGroup = "light" | "dark" | "vivid";
+
+export function themeGroup(theme: Theme): ThemeGroup {
+  return theme.effects ? "vivid" : theme.dark ? "dark" : "light";
+}
+
+const EFFECT_CLASSES = ["glow", "gradient", "glass", "mono", "scanlines"] as const;
+
+/** Each color is HSL channels or "#rrggbb". */
 interface ThemeColors {
   background: string;
   foreground: string;
@@ -45,32 +71,34 @@ interface ThemeColors {
   ring: string;
 }
 
-function theme(id: string, name: string, dark: boolean, c: ThemeColors): Theme {
+function theme(id: string, name: string, dark: boolean, c: ThemeColors, effects?: ThemeEffects): Theme {
+  const hsl = (color: string) => (color.startsWith("#") ? hexToHsl(color) : color);
   return {
     id,
     name,
     dark,
     colors: {
-      background: c.background,
-      foreground: c.foreground,
-      card: c.card,
-      "card-foreground": c.foreground,
-      popover: c.card,
-      "popover-foreground": c.foreground,
-      primary: c.primary,
-      "primary-foreground": c.primaryForeground,
-      secondary: c.muted,
-      "secondary-foreground": c.foreground,
-      muted: c.muted,
-      "muted-foreground": c.mutedForeground,
-      accent: c.muted,
-      "accent-foreground": c.foreground,
-      destructive: c.destructive,
-      "destructive-foreground": c.destructiveForeground,
-      border: c.border,
-      input: c.input ?? c.border,
-      ring: c.ring,
+      background: hsl(c.background),
+      foreground: hsl(c.foreground),
+      card: hsl(c.card),
+      "card-foreground": hsl(c.foreground),
+      popover: hsl(c.card),
+      "popover-foreground": hsl(c.foreground),
+      primary: hsl(c.primary),
+      "primary-foreground": hsl(c.primaryForeground),
+      secondary: hsl(c.muted),
+      "secondary-foreground": hsl(c.foreground),
+      muted: hsl(c.muted),
+      "muted-foreground": hsl(c.mutedForeground),
+      accent: hsl(c.muted),
+      "accent-foreground": hsl(c.foreground),
+      destructive: hsl(c.destructive),
+      "destructive-foreground": hsl(c.destructiveForeground),
+      border: hsl(c.border),
+      input: hsl(c.input ?? c.border),
+      ring: hsl(c.ring),
     },
+    effects: effects && { ...effects, gradient: effects.gradient && hsl(effects.gradient) },
   };
 }
 
@@ -167,6 +195,223 @@ export const THEMES: Theme[] = [
     destructiveForeground: "60 30% 96%",
     ring: "265 89% 78%",
   }),
+  theme("latte", "Catppuccin Latte", false, {
+    background: "#eff1f5",
+    foreground: "#4c4f69",
+    card: "#e6e9ef",
+    primary: "#8839ef",
+    primaryForeground: "#eff1f5",
+    muted: "#dce0e8",
+    mutedForeground: "#5c5f77",
+    border: "#ccd0da",
+    input: "#bcc0cc",
+    destructive: "#d20f39",
+    destructiveForeground: "#eff1f5",
+    ring: "#8839ef",
+  }),
+  theme("tokyo-night", "Tokyo Night", true, {
+    background: "#1a1b26",
+    foreground: "#c0caf5",
+    card: "#16161e",
+    primary: "#7aa2f7",
+    primaryForeground: "#1a1b26",
+    muted: "#24283b",
+    mutedForeground: "#8089b3",
+    border: "#292e42",
+    input: "#3b4261",
+    destructive: "#f7768e",
+    destructiveForeground: "#1a1b26",
+    ring: "#7aa2f7",
+  }),
+  theme("catppuccin", "Catppuccin", true, {
+    background: "#1e1e2e",
+    foreground: "#cdd6f4",
+    card: "#181825",
+    primary: "#cba6f7",
+    primaryForeground: "#1e1e2e",
+    muted: "#313244",
+    mutedForeground: "#a6adc8",
+    border: "#313244",
+    input: "#45475a",
+    destructive: "#f38ba8",
+    destructiveForeground: "#1e1e2e",
+    ring: "#cba6f7",
+  }),
+  theme("rose-pine", "Rosé Pine", true, {
+    background: "#191724",
+    foreground: "#e0def4",
+    card: "#1f1d2e",
+    primary: "#ebbcba",
+    primaryForeground: "#191724",
+    muted: "#26233a",
+    mutedForeground: "#908caa",
+    border: "#26233a",
+    input: "#403d52",
+    destructive: "#eb6f92",
+    destructiveForeground: "#191724",
+    ring: "#ebbcba",
+  }),
+  theme("gruvbox", "Gruvbox", true, {
+    background: "#282828",
+    foreground: "#ebdbb2",
+    card: "#1d2021",
+    primary: "#fabd2f",
+    primaryForeground: "#282828",
+    muted: "#3c3836",
+    mutedForeground: "#a89984",
+    border: "#3c3836",
+    input: "#504945",
+    destructive: "#fb4934",
+    destructiveForeground: "#1d2021",
+    ring: "#fabd2f",
+  }),
+  theme("one-dark", "One Dark", true, {
+    background: "#282c34",
+    foreground: "#c8ccd4",
+    card: "#21252b",
+    primary: "#61afef",
+    primaryForeground: "#282c34",
+    muted: "#2c313a",
+    mutedForeground: "#8b93a1",
+    border: "#3a3f4b",
+    input: "#4b5263",
+    destructive: "#e06c75",
+    destructiveForeground: "#1b1d23",
+    ring: "#61afef",
+  }),
+  theme(
+    "synthwave",
+    "Synthwave",
+    true,
+    {
+      background: "#262335",
+      foreground: "#f4eeff",
+      card: "#2a2139",
+      primary: "#ff7edb",
+      primaryForeground: "#241b2f",
+      muted: "#34294f",
+      mutedForeground: "#b9add4",
+      border: "#3b3058",
+      input: "#4a3d6b",
+      destructive: "#fe4450",
+      destructiveForeground: "#1b1726",
+      ring: "#36f9f6",
+    },
+    {
+      gradient: "#fede5d",
+      glow: true,
+      backdrop:
+        "radial-gradient(130% 55% at 50% 118%, rgb(255 126 219 / 0.28), transparent 62%), " +
+        "radial-gradient(60% 45% at 92% -12%, rgb(54 249 246 / 0.12), transparent 70%)",
+    }
+  ),
+  theme(
+    "aurora",
+    "Aurora",
+    true,
+    {
+      background: "#070b18",
+      foreground: "#e6edf7",
+      card: "#0d1326",
+      primary: "#5eead4",
+      primaryForeground: "#042f2e",
+      muted: "#141c33",
+      mutedForeground: "#96a3c0",
+      border: "#1c2642",
+      input: "#26314f",
+      destructive: "#fb7185",
+      destructiveForeground: "#1a0610",
+      ring: "#a78bfa",
+    },
+    {
+      gradient: "#a78bfa",
+      glow: true,
+      glass: true,
+      backdrop:
+        "radial-gradient(55% 45% at 12% -5%, rgb(94 234 212 / 0.22), transparent 70%), " +
+        "radial-gradient(50% 45% at 88% 0%, rgb(167 139 250 / 0.24), transparent 70%), " +
+        "radial-gradient(80% 55% at 50% 115%, rgb(56 189 248 / 0.14), transparent 70%)",
+    }
+  ),
+  theme(
+    "terminal",
+    "Terminal",
+    true,
+    {
+      background: "#020a04",
+      foreground: "#b4f8c4",
+      card: "#04120a",
+      primary: "#00ff41",
+      primaryForeground: "#021006",
+      muted: "#0a1f10",
+      mutedForeground: "#4fbf6c",
+      border: "#10331c",
+      input: "#164326",
+      destructive: "#ff4d4d",
+      destructiveForeground: "#020a04",
+      ring: "#00ff41",
+    },
+    {
+      glow: true,
+      mono: true,
+      scanlines: true,
+      backdrop: "radial-gradient(90% 70% at 50% 40%, rgb(0 255 65 / 0.07), transparent 75%)",
+    }
+  ),
+  theme(
+    "cyberpunk",
+    "Cyberpunk",
+    true,
+    {
+      background: "#0b0b12",
+      foreground: "#e8e8f0",
+      card: "#12121c",
+      primary: "#fcee0a",
+      primaryForeground: "#0b0b12",
+      muted: "#1a1a27",
+      mutedForeground: "#9a9cb3",
+      border: "#26263a",
+      input: "#303048",
+      destructive: "#ff003c",
+      destructiveForeground: "#0b0b12",
+      ring: "#00f0ff",
+    },
+    {
+      glow: true,
+      backdrop:
+        "radial-gradient(45% 40% at 0% 0%, rgb(0 240 255 / 0.14), transparent 70%), " +
+        "radial-gradient(40% 35% at 100% 100%, rgb(255 0 60 / 0.12), transparent 70%), " +
+        "repeating-linear-gradient(135deg, rgb(252 238 10 / 0.025) 0 2px, transparent 2px 16px)",
+    }
+  ),
+  theme(
+    "sorbet",
+    "Sorbet",
+    false,
+    {
+      background: "#fff7fb",
+      foreground: "#3b1d4a",
+      card: "#ffffff",
+      primary: "#c8338a",
+      primaryForeground: "#ffffff",
+      muted: "#fbe7f3",
+      mutedForeground: "#7a4f8c",
+      border: "#f3d3e6",
+      input: "#ecc6dd",
+      destructive: "#d4183d",
+      destructiveForeground: "#ffffff",
+      ring: "#8b5cf6",
+    },
+    {
+      gradient: "#7c3aed",
+      glow: true,
+      glass: true,
+      backdrop:
+        "radial-gradient(60% 50% at 0% 0%, rgb(255 182 213 / 0.6), transparent 70%), " +
+        "radial-gradient(55% 45% at 100% 5%, rgb(196 181 253 / 0.55), transparent 70%), " +
+        "radial-gradient(75% 60% at 50% 115%, rgb(165 243 252 / 0.5), transparent 70%)",
+    }
+  ),
 ];
 
 export const ACCENTS = [
@@ -260,9 +505,10 @@ export function applyAppearance(appearance: Appearance) {
     .catch((error) => console.error("Couldn't set the window theme:", error));
 }
 
-/** Sets the page's colors and corner radius. Returns the theme it used. */
+/** Sets the page's colors, corner radius and theme effects. Returns the theme it used. */
 export function applyColors(appearance: Appearance): Theme {
   const theme = resolveTheme(appearance.theme);
+  const effects = theme.effects ?? {};
   const colors = { ...theme.colors };
   if (appearance.accent) {
     colors.primary = colors.ring = hexToHsl(appearance.accent);
@@ -272,6 +518,12 @@ export function applyColors(appearance: Appearance): Theme {
   const root = document.documentElement;
   for (const [name, value] of Object.entries(colors)) {
     root.style.setProperty(`--${name}`, value);
+  }
+  // A custom accent replaces the gradient with that one color.
+  root.style.setProperty("--primary-2", appearance.accent ? colors.primary : effects.gradient ?? colors.primary);
+  root.style.setProperty("--backdrop", effects.backdrop ?? "none");
+  for (const effect of EFFECT_CLASSES) {
+    root.classList.toggle(`fx-${effect}`, !!effects[effect]);
   }
   root.style.setProperty("--radius", RADII[appearance.corners]);
   root.classList.toggle("dark", theme.dark);

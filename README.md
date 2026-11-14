@@ -10,7 +10,12 @@ A modern, clean GUI for managing Espanso text snippets. Built with Tauri 2.0, Re
 - **Detail Editor Pane**: Edit triggers (including `triggers:` lists), replacements, labels, and advanced options (word boundaries, case propagation, clipboard mode). Keys the app doesn't edit, and `regex:` snippets, are saved back unchanged.
 - **Line Breaks Don't Press Enter**: Enter and Shift+Enter in the Replacement box add a line break at the cursor, like the Line break button. Espanso types short snippets key by key, so a line break would act as Enter and submit forms such as Google search. Saving gives every snippet whose replacement has a line break `force_mode: clipboard`, so Espanso pastes it instead. Remove all the line breaks and it's removed again, unless you turned on Force clipboard yourself (which now writes `force_mode: clipboard` rather than `force_clipboard`). A hand-written `force_mode: keys` is left alone.
 - **Resizable Panels**: Drag to resize the two-pane layout to your preference
-- **Settings** (gear button or ⌘,): Import snippets from TextExpander/CSV, reload them from disk, and change the look: 7 themes plus System, an accent color (presets or any color), text size, and corner style. Appearance choices are saved and applied on the next launch.
+- **Settings** (gear button or ⌘, / Ctrl+,): Import snippets from TextExpander/CSV, reload them from disk, and change the look: an accent color (presets or any color), text size, corner style, and 18 themes plus System:
+  - **Light**: Light, Paper, Solarized, Catppuccin Latte
+  - **Dark**: Midnight, Graphite, Nord, Dracula, Tokyo Night, Catppuccin, Rosé Pine, Gruvbox, One Dark
+  - **Vivid**: Synthwave (neon glow, sunset backdrop, gradient buttons), Aurora (northern-lights backdrop, frosted glass), Terminal (green phosphor, monospace, scan lines), Cyberpunk (yellow glow, neon stripes), Sorbet (pastel backdrop, frosted glass)
+
+  Appearance choices are saved and applied on the next launch.
 - **No Expansion While Editing**: On startup the app adds `config/espanso-manager.yml`, an Espanso app-specific config with `enable: false`, so triggers typed into the editor don't expand. Espanso keeps working in every other app. Set `enable: true` in it to undo; once you've changed the file, the app leaves it alone. (A file still exactly as a pre-1.0 version wrote it is updated, since its filter doesn't match the app's new name, `Espanso Manager.app`.)
 - **Native Integration**: Read/write Espanso config, restart the daemon directly from the app
 
@@ -112,7 +117,7 @@ espanso-manager/
 - Clean, minimal interface inspired by TextExpander
 - Two-pane layout: Snippets → Editor
 - Resizable via drag handles between panels
-- Light and dark themes, switched by setting the shadcn CSS variables (`src/lib/appearance.ts`)
+- Themes set the shadcn CSS variables (`src/lib/appearance.ts`); vivid themes also turn on `fx-*` classes whose glows, gradients, backdrops and glass are drawn in `src/index.css`
 - Toast notifications for save/restart feedback
 
 ## Roadmap Ideas
