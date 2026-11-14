@@ -1,6 +1,6 @@
 name: Release
 
-# Pushing a tag like v1.0.0 builds the macOS and Windows installers and publishes them as a GitHub Release.
+# Pushing a tag like v1.0.0 builds the macOS installer and publishes it as a GitHub Release.
 on:
   push:
     tags:
@@ -21,15 +21,12 @@ jobs:
           REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
           BODY: |
-            **macOS** (Apple silicon and Intel): open the `.dmg` and drag Espanso Manager to Applications.
-            **Windows**: run the `.msi`.
+            Open the `.dmg` and drag Espanso Manager to Applications (Apple silicon and Intel Macs).
 
             Espanso Manager needs [Espanso](https://espanso.org) installed.
 
-            These builds aren't signed yet, so the first launch takes one extra step:
-            - macOS: if it won't open (it may say the app is damaged), run this in Terminal:
-              `xattr -dr com.apple.quarantine "/Applications/Espanso Manager.app"`
-            - Windows: if SmartScreen warns you, choose More info, then Run anyway.
+            This build isn't signed yet, so if it won't open (it may say the app is damaged), run this in Terminal:
+            `xattr -cr "/Applications/Espanso Manager.app"`
         run: |
           id=$(gh api "repos/$REPO/releases" -f tag_name="$TAG" -f name="Espanso Manager $TAG" \
             -f body="$BODY" -F draft=true --jq .id)
@@ -37,15 +34,7 @@ jobs:
 
   build:
     needs: create-release
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: macos-latest
-            args: --target universal-apple-darwin --bundles dmg
-          - platform: windows-latest
-            args: --bundles msi
-    runs-on: ${{ matrix.platform }}
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
 
@@ -56,7 +45,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           # The universal macOS app contains both an Apple silicon and an Intel build.
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - run: npm ci
 
@@ -65,7 +54,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           releaseId: ${{ needs.create-release.outputs.release_id }}
-          args: ${{ matrix.args }}
+          args: --target universal-apple-darwin --bundles dmg
 
   publish-release:
     needs: [create-release, build]
@@ -76,8 +65,8 @@ jobs:
           REPO: ${{ github.repository }}
           RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
         run: |
-          # tauri-action also uploads the macOS .app as a .tar.gz; only the installers are kept.
+          # tauri-action also uploads the macOS .app as a .tar.gz; only the .dmg is kept.
           gh api "repos/$REPO/releases/$RELEASE_ID/assets" \
-            --jq '.[] | select(.name | test("\\.(dmg|msi)$") | not) | .id' |
+            --jq '.[] | select(.name | test("\\.dmg$") | not) | .id' |
             while read -r asset; do gh api -X DELETE "repos/$REPO/releases/assets/$asset"; done
           gh api -X PATCH "repos/$REPO/releases/$RELEASE_ID" -F draft=false
