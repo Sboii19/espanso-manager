@@ -41,6 +41,8 @@ interface SettingsDialogProps {
   onReload: () => void;
   canSaveCopy: boolean;
   onSaveCopy: () => void;
+  version: string;
+  onCheckForUpdates: () => void;
 }
 
 export function SettingsDialog({
@@ -53,6 +55,8 @@ export function SettingsDialog({
   onReload,
   canSaveCopy,
   onSaveCopy,
+  version,
+  onCheckForUpdates,
 }: SettingsDialogProps) {
   const update = (changes: Partial<Appearance>) => onChange({ ...appearance, ...changes });
   const closeAndRun = (action: () => void) => {
@@ -97,6 +101,12 @@ export function SettingsDialog({
               action="Save…"
               disabled={!canSaveCopy}
               onClick={() => closeAndRun(onSaveCopy)}
+            />
+            <ActionRow
+              title="Check for updates"
+              description={`You have version ${version}. Espanso Manager also checks each time it opens, and shows an Update button at the top when there's a new version.`}
+              action="Check"
+              onClick={() => closeAndRun(onCheckForUpdates)}
             />
           </div>
         </Section>

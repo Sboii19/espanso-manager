@@ -1,6 +1,6 @@
 name: Release
 
-# Pushing a tag like v1.0.0 builds the macOS installer and publishes it as a GitHub Release.
+# Pushing a tag like v1.0.0 builds the macOS installer and the signed update, and publishes them as a GitHub Release.
 on:
   push:
     tags:
@@ -27,6 +27,8 @@ jobs:
 
             This build isn't signed yet, so if it won't open (it may say the app is damaged), run this in Terminal:
             `xattr -cr "/Applications/Espanso Manager.app"`
+
+            From 1.3.0 on, Espanso Manager checks for new versions when it opens and shows an Update button at the top, so that step is only needed for the first install.
         run: |
           id=$(gh api "repos/$REPO/releases" -f tag_name="$TAG" -f name="Espanso Manager $TAG" \
             -f body="$BODY" -F draft=true --jq .id)
@@ -52,9 +54,13 @@ jobs:
       - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Signs the update so installed copies accept it. Losing this key means they can't update anymore.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           releaseId: ${{ needs.create-release.outputs.release_id }}
-          args: --target universal-apple-darwin --bundles dmg
+          includeUpdaterJson: true
+          args: --target universal-apple-darwin --bundles app,dmg
 
   publish-release:
     needs: [create-release, build]
@@ -65,8 +71,9 @@ jobs:
           REPO: ${{ github.repository }}
           RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
         run: |
-          # tauri-action also uploads the macOS .app as a .tar.gz; only the .dmg is kept.
+          # Keeps the .dmg for new installs and the update files (.app.tar.gz, its .sig and latest.json)
+          # that installed copies download.
           gh api "repos/$REPO/releases/$RELEASE_ID/assets" \
-            --jq '.[] | select(.name | test("\\.dmg$") | not) | .id' |
+            --jq '.[] | select(.name | test("\\.dmg$|\\.app\\.tar\\.gz(\\.sig)?$|^latest\\.json$") | not) | .id' |
             while read -r asset; do gh api -X DELETE "repos/$REPO/releases/assets/$asset"; done
           gh api -X PATCH "repos/$REPO/releases/$RELEASE_ID" -F draft=false

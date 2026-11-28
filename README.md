@@ -70,7 +70,9 @@ git tag v1.0.0
 git push origin v1.0.0
 ```
 
-`.github/workflows/release.yml` then builds a universal macOS `.dmg` (Apple silicon and Intel) and a Windows `.msi` with [tauri-action](https://github.com/tauri-apps/tauri-action), and publishes them as a GitHub Release once both builds pass. The builds aren't code-signed and there's no auto-update yet, so macOS and Windows warn on first launch; the release notes say how to open the app anyway.
+`.github/workflows/release.yml` then builds a universal macOS `.dmg` (Apple silicon and Intel) and a signed update with [tauri-action](https://github.com/tauri-apps/tauri-action), and publishes them as a GitHub Release. The app isn't code-signed, so macOS warns the first time it's opened; the release notes say how to open it anyway. From 1.3.0 on, the app reads `latest.json` from the newest release each time it opens and shows an Update button when there's a newer version, so later versions install without that step.
+
+Updates are signed with the private key in the `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` repository secrets, and the app only installs updates that match the public key in `tauri.conf.json`. Keep a backup of the private key and its password: without them, installed copies can't be updated, and switching to a new key means everyone has to install by hand again.
 
 ## Project Structure
 

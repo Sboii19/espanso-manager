@@ -1,8 +1,11 @@
 import { useState, useEffect, useMemo, useRef, ReactNode } from "react";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
+import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { desktopDir, join } from "@tauri-apps/api/path";
-import { open, save } from "@tauri-apps/plugin-dialog";
+import { ask, open, save } from "@tauri-apps/plugin-dialog";
+import { relaunch } from "@tauri-apps/plugin-process";
+import { Update, check } from "@tauri-apps/plugin-updater";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -23,7 +26,7 @@ import {
   saveAppearance,
 } from "@/lib/appearance";
 import { cn } from "@/lib/utils";
-import { FolderOpen, RefreshCw, Save, Settings } from "lucide-react";
+import { Download, FolderOpen, RefreshCw, Save, Settings } from "lucide-react";
 
 type LoadedFiles = Omit<SnippetLibrary, "matches">;
 
@@ -61,11 +64,16 @@ function App() {
   const [mergeError, setMergeError] = useState<string | null>(null);
   /** The user chose to merge, but duplicate triggers have to be fixed first. Saving then merges. */
   const [mergeOnSave, setMergeOnSave] = useState(false);
+  const [appVersion, setAppVersion] = useState("");
+  const [update, setUpdate] = useState<Update | null>(null);
+  const [isUpdating, setIsUpdating] = useState(false);
   const nextId = useRef(1);
   const { toast } = useToast();
 
   useEffect(() => {
     loadConfigPath();
+    getVersion().then(setAppVersion);
+    findUpdate(true);
   }, []);
 
   useEffect(() => {
@@ -250,6 +258,38 @@ function App() {
     }
   };
 
+  /** `quiet` (the check on launch) says nothing when there's no update or GitHub can't be reached. */
+  const findUpdate = async (quiet: boolean) => {
+    try {
+      const found = await check();
+      setUpdate(found);
+      if (found && !quiet) {
+        await installUpdate(found);
+      } else if (!found && !quiet) {
+        toast({ title: "Espanso Manager is up to date", description: `You have version ${await getVersion()}.` });
+      }
+    } catch (error) {
+      if (!quiet) toast({ title: "Couldn't check for updates", description: String(error), variant: "destructive" });
+    }
+  };
+
+  // Restarting discards edits that weren't saved, so it asks first.
+  const installUpdate = async (found: Update) => {
+    const go = await ask(
+      `Espanso Manager restarts to finish updating to ${found.version}. Save first: anything you haven't saved is lost. Your snippets in Espanso stay as they are.`,
+      { title: `Update to ${found.version}?`, okLabel: "Update and restart", cancelLabel: "Not now" },
+    );
+    if (!go) return;
+    setIsUpdating(true);
+    try {
+      await found.downloadAndInstall();
+      await relaunch();
+    } catch (error) {
+      setIsUpdating(false);
+      toast({ title: "Update failed", description: String(error), variant: "destructive" });
+    }
+  };
+
   /** One file with the snippets, Espanso's settings and its log, for someone helping with a snippet that misbehaves. */
   const saveCopyToSend = async () => {
     if (!configPath) return;
@@ -366,6 +406,12 @@ function App() {
           )}
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
+          {update && (
+            <Button variant="outline" size="sm" onClick={() => installUpdate(update)} disabled={isUpdating}>
+              <Download className="w-3.5 h-3.5 mr-1.5" />
+              {isUpdating ? "Updating…" : `Update to ${update.version}`}
+            </Button>
+          )}
           <Button variant="ghost" size="sm" onClick={restartEspanso} disabled={!configPath}>
             <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
             Restart
@@ -554,6 +600,8 @@ function App() {
         onReload={loadConfigPath}
         canSaveCopy={!!configPath}
         onSaveCopy={saveCopyToSend}
+        version={appVersion}
+        onCheckForUpdates={() => findUpdate(false)}
       />
       {files && (
         <MergeDialog
