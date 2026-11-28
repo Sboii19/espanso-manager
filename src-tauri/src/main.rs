@@ -6,7 +6,7 @@ mod espanso;
 
 use commands::{
   get_espanso_config_path, load_snippets, save_match_file, pause_espanso_in_manager, restart_espanso,
-  import_csv_snippets, save_support_copy,
+  import_csv_snippets, save_support_copy, bug_report_details,
 };
 
 fn main() {
@@ -23,7 +23,8 @@ fn main() {
       pause_espanso_in_manager,
       restart_espanso,
       import_csv_snippets,
-      save_support_copy
+      save_support_copy,
+      bug_report_details
     ])
     .run(tauri::generate_context!())
     .expect("error while running tauri application");

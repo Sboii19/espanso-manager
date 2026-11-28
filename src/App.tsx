@@ -5,6 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { desktopDir, join } from "@tauri-apps/api/path";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { relaunch } from "@tauri-apps/plugin-process";
+import { open as openInBrowser } from "@tauri-apps/plugin-shell";
 import { Update, check } from "@tauri-apps/plugin-updater";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,7 +16,7 @@ import { SnippetsTable } from "@/components/SnippetsTable";
 import { SnippetEditor } from "@/components/SnippetEditor";
 import { SettingsDialog } from "@/components/SettingsDialog";
 import { MergeDialog } from "@/components/MergeDialog";
-import { EspansoMatch, SaveResult, SnippetLibrary, SourceFile } from "@/types/espanso";
+import { BugReportDetails, EspansoMatch, SaveResult, SnippetLibrary, SourceFile } from "@/types/espanso";
 import { Snippet, describeSnippet, findDuplicateTriggers, triggerSlots } from "@/lib/triggers";
 import { loadedForceModeIsAuto, matchForSaving } from "@/lib/lineBreaks";
 import {
@@ -31,6 +32,7 @@ import { Download, FolderOpen, RefreshCw, Save, Settings } from "lucide-react";
 type LoadedFiles = Omit<SnippetLibrary, "matches">;
 
 const SETTINGS_SHORTCUT = navigator.userAgent.includes("Mac") ? "⌘," : "Ctrl+,";
+const REPO_URL = "https://github.com/Sboii19/espanso-manager";
 
 function localDate() {
   const now = new Date();
@@ -287,6 +289,32 @@ function App() {
     } catch (error) {
       setIsUpdating(false);
       toast({ title: "Update failed", description: String(error), variant: "destructive" });
+    }
+  };
+
+  /** Opens a filled-in report on GitHub (`.github/ISSUE_TEMPLATE/bug_report.yml`), where the reporter checks it and submits it. */
+  const reportBug = async (whatHappened: string, expected: string): Promise<boolean> => {
+    try {
+      const details = await invoke<BugReportDetails>("bug_report_details", { configPath });
+      const fields = new URLSearchParams({
+        template: "bug_report.yml",
+        title: `[Bug] ${whatHappened.trim().split("\n")[0].slice(0, 80)}`,
+        "what-happened": whatHappened.trim().slice(0, 4000),
+        expected: expected.trim().slice(0, 2000),
+        "app-version": appVersion,
+        "espanso-version": `${details.espanso} (${details.running})`,
+        computer: details.computer,
+        problems: details.problems.length ? details.problems.join("\n") : "None found",
+      });
+      await openInBrowser(`${REPO_URL}/issues/new?${fields}`);
+      toast({
+        title: "Your report is open on GitHub",
+        description: "Check it over and press Create. Reports are public, so take out anything private first.",
+      });
+      return true;
+    } catch (error) {
+      toast({ title: "Couldn't open the bug report", description: String(error), variant: "destructive" });
+      return false;
     }
   };
 
@@ -602,6 +630,8 @@ function App() {
         onSaveCopy={saveCopyToSend}
         version={appVersion}
         onCheckForUpdates={() => findUpdate(false)}
+        onReportBug={reportBug}
+        onViewReports={() => openInBrowser(`${REPO_URL}/issues?q=is%3Aissue+label%3Abug`)}
       />
       {files && (
         <MergeDialog

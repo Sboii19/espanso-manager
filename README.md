@@ -114,6 +114,7 @@ espanso-manager/
 | `restart_espanso`        | Runs `espanso restart` to reload the daemon (on Windows it finds `espanso.exe` or `espanso.cmd` on PATH, or `espansod.exe` in `%LOCALAPPDATA%\Programs\Espanso`) |
 | `import_csv_snippets`    | Reads snippets from a TextExpander/CSV export    |
 | `save_support_copy`      | Writes the Save a Copy to Send report to the file the user picked |
+| `bug_report_details`     | The versions and problems Settings → Report a bug fills into a GitHub issue (`.github/ISSUE_TEMPLATE/bug_report.yml`); no snippet text, since issues are public |
 
 ## Design Notes
 

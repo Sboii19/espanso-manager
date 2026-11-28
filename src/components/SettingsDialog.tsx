@@ -1,4 +1,4 @@
-import { ReactNode } from "react";
+import { ReactNode, useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -8,6 +8,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 import {
   ACCENTS,
   Appearance,
@@ -43,6 +44,9 @@ interface SettingsDialogProps {
   onSaveCopy: () => void;
   version: string;
   onCheckForUpdates: () => void;
+  /** Resolves to whether the report opened. */
+  onReportBug: (whatHappened: string, expected: string) => Promise<boolean>;
+  onViewReports: () => void;
 }
 
 export function SettingsDialog({
@@ -57,8 +61,23 @@ export function SettingsDialog({
   onSaveCopy,
   version,
   onCheckForUpdates,
+  onReportBug,
+  onViewReports,
 }: SettingsDialogProps) {
+  const [whatHappened, setWhatHappened] = useState("");
+  const [expected, setExpected] = useState("");
+  const [reporting, setReporting] = useState(false);
   const update = (changes: Partial<Appearance>) => onChange({ ...appearance, ...changes });
+  const sendReport = async () => {
+    setReporting(true);
+    const opened = await onReportBug(whatHappened, expected);
+    setReporting(false);
+    if (opened) {
+      setWhatHappened("");
+      setExpected("");
+      onOpenChange(false);
+    }
+  };
   const closeAndRun = (action: () => void) => {
     onOpenChange(false);
     action();
@@ -77,7 +96,7 @@ export function SettingsDialog({
       <DialogContent className="max-w-3xl max-h-[94vh] overflow-y-auto gap-5">
         <DialogHeader>
           <DialogTitle>Settings</DialogTitle>
-          <DialogDescription>Import, reload or send a copy of your snippets, and choose how Espanso Manager looks.</DialogDescription>
+          <DialogDescription>Manage your snippets, check for updates, report a bug, and choose how Espanso Manager looks.</DialogDescription>
         </DialogHeader>
 
         <Section title="Snippets">
@@ -108,6 +127,34 @@ export function SettingsDialog({
               action="Check"
               onClick={() => closeAndRun(onCheckForUpdates)}
             />
+          </div>
+        </Section>
+
+        <Section
+          title="Report a bug"
+          hint="Opens a report on GitHub with your Espanso Manager, Espanso and macOS versions filled in. You need a free GitHub account, and reports are public, so leave out anything private."
+        >
+          <div className="space-y-2">
+            <Textarea
+              value={whatHappened}
+              onChange={(event) => setWhatHappened(event.target.value)}
+              placeholder="What happened? For example: I typed :addr in Gmail and it typed my old address."
+              className="min-h-[72px] text-sm"
+            />
+            <Textarea
+              value={expected}
+              onChange={(event) => setExpected(event.target.value)}
+              placeholder="What did you expect? (optional)"
+              className="min-h-[52px] text-sm"
+            />
+            <div className="flex items-center justify-between gap-3">
+              <Button variant="link" size="sm" className="px-0 h-auto text-xs" onClick={onViewReports}>
+                See reported bugs
+              </Button>
+              <Button size="sm" disabled={!whatHappened.trim() || reporting} onClick={sendReport}>
+                {reporting ? "Opening…" : "Open report on GitHub"}
+              </Button>
+            </div>
           </div>
         </Section>
 

@@ -1,0 +1,39 @@
+name: Bug report
+description: Something in Espanso Manager, or a snippet, isn't working right.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This page is public, so leave out passwords, addresses and anything else private.
+        Reports sent from Espanso Manager (Settings → Report a bug) fill in the versions below.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, and what went wrong?
+      placeholder: I typed :addr in Gmail and it typed my old address.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+  - type: input
+    id: app-version
+    attributes:
+      label: Espanso Manager version
+  - type: input
+    id: espanso-version
+    attributes:
+      label: Espanso version
+  - type: input
+    id: computer
+    attributes:
+      label: Computer
+  - type: textarea
+    id: problems
+    attributes:
+      label: Problems the app found
+      description: Snippet files Espanso can't read, and triggers set more than once.

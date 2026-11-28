@@ -19,6 +19,14 @@ export interface EspansoMatch {
   [key: string]: unknown;
 }
 
+/** What a bug report fills in. Reports are public, so there's no snippet text. */
+export interface BugReportDetails {
+  computer: string;
+  espanso: string;
+  running: string;
+  problems: string[];
+}
+
 export interface SourceFile {
   name: string;
   fingerprint: string;

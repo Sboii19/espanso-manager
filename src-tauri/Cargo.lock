@@ -878,7 +878,7 @@ dependencies = [
 
 [[package]]
 name = "espanso-manager"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "csv",
  "dirs 5.0.1",

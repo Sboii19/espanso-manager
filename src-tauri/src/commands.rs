@@ -41,6 +41,12 @@ pub fn restart_espanso() -> Result<String, String> {
   espanso::restart_espanso_daemon()
 }
 
+/// The versions and problems a bug report fills in. `config_path` is `None` when Espanso wasn't found.
+#[command(async)]
+pub fn bug_report_details(config_path: Option<String>) -> espanso::BugReportDetails {
+  espanso::bug_report_details(config_path.as_deref().map(Path::new))
+}
+
 /// Saves the report from `espanso::support_report` to `dest`, the file the user picked.
 /// `saved_at` is the local date and time.
 #[command(async)]

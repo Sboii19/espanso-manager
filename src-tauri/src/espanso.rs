@@ -693,6 +693,35 @@ pub fn support_report(config_path: &Path, app_version: &str, saved_at: &str) -> 
   report.join("\n")
 }
 
+/// What a bug report fills in for the reporter. Bug reports are public, so no snippet text is included.
+#[derive(Debug, Serialize)]
+pub struct BugReportDetails {
+  pub computer: String,
+  pub espanso: String,
+  pub running: String,
+  /// The same problems the report from `support_report` lists. Empty when `config_path` is `None`.
+  pub problems: Vec<String>,
+}
+
+pub fn bug_report_details(config_path: Option<&Path>) -> BugReportDetails {
+  let problems = config_path
+    .map(|config| {
+      let files: Vec<(String, PathBuf)> = files_under(&config.join("match"))
+        .into_iter()
+        .filter(|path| is_yaml(path))
+        .map(|path| (report_name(config, &path), path))
+        .collect();
+      report_problems(&files)
+    })
+    .unwrap_or_default();
+  BugReportDetails {
+    computer: computer_description(),
+    espanso: espanso_says(&["--version"]),
+    running: espanso_says(&["status"]),
+    problems,
+  }
+}
+
 /// Match files Espanso can't read, and triggers set more than once. Files starting with `_` are left
 /// out of the trigger check, since Espanso reads them only through another file's `imports:`.
 fn report_problems(files: &[(String, PathBuf)]) -> Vec<String> {
@@ -1101,6 +1130,24 @@ matches:
     assert!(!report.contains("===== match/old.yml.bak"), "skipped files are listed, not copied: {report}");
     assert!(!report.contains(":old"), "{report}");
     assert!(report.contains("\n===== Espanso log (last 300 lines) =====\n"), "{report}");
+    fs::remove_dir_all(&config).unwrap();
+  }
+
+  #[test]
+  fn bug_report_details_list_problems_but_no_snippet_text() {
+    let config = config_with(&[
+      ("base.yml", "matches:\n- trigger: ':addr'\n  replace: 1 Private Lane\n"),
+      ("other.yml", "matches:\n- trigger: ':addr'\n  replace: 2 Secret Street\n"),
+    ]);
+    let details = bug_report_details(Some(&config));
+    assert_eq!(
+      details.problems,
+      vec!["Trigger \":addr\" is set 2 times (match/base.yml, match/other.yml), so Espanso asks which one to use or types another."]
+    );
+    let shown = format!("{} {} {} {:?}", details.computer, details.espanso, details.running, details.problems);
+    assert!(!shown.contains("Private Lane") && !shown.contains("Secret Street"), "{shown}");
+    assert!(!details.computer.is_empty());
+    assert!(bug_report_details(None).problems.is_empty());
     fs::remove_dir_all(&config).unwrap();
   }
 
