@@ -39,6 +39,8 @@ interface SettingsDialogProps {
   canImport: boolean;
   onImport: () => void;
   onReload: () => void;
+  canSaveCopy: boolean;
+  onSaveCopy: () => void;
 }
 
 export function SettingsDialog({
@@ -49,6 +51,8 @@ export function SettingsDialog({
   canImport,
   onImport,
   onReload,
+  canSaveCopy,
+  onSaveCopy,
 }: SettingsDialogProps) {
   const update = (changes: Partial<Appearance>) => onChange({ ...appearance, ...changes });
   const closeAndRun = (action: () => void) => {
@@ -69,7 +73,7 @@ export function SettingsDialog({
       <DialogContent className="max-w-3xl max-h-[94vh] overflow-y-auto gap-5">
         <DialogHeader>
           <DialogTitle>Settings</DialogTitle>
-          <DialogDescription>Import or reload snippets, and choose how Espanso Manager looks.</DialogDescription>
+          <DialogDescription>Import, reload or send a copy of your snippets, and choose how Espanso Manager looks.</DialogDescription>
         </DialogHeader>
 
         <Section title="Snippets">
@@ -86,6 +90,13 @@ export function SettingsDialog({
               description="Reads your snippets from Espanso's files again. Unsaved changes are discarded."
               action="Reload"
               onClick={() => closeAndRun(onReload)}
+            />
+            <ActionRow
+              title="Save a copy to send"
+              description="Saves your snippets, Espanso's settings and its recent log in one file, for someone helping with a snippet that doesn't expand or types the wrong text."
+              action="Save…"
+              disabled={!canSaveCopy}
+              onClick={() => closeAndRun(onSaveCopy)}
             />
           </div>
         </Section>

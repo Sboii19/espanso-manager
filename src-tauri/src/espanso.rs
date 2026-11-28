@@ -2,7 +2,7 @@ use dirs::home_dir;
 use serde::{Deserialize, Serialize};
 use serde_yaml::{Mapping, Value};
 use std::collections::hash_map::DefaultHasher;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsStr;
 use std::fs;
 use std::hash::Hasher;
@@ -593,23 +593,196 @@ pub fn ensure_manager_config(config_path: &Path) -> Result<bool, String> {
   Ok(true)
 }
 
+/// Runs `espanso <args>` with the first espanso program that starts.
+fn run_espanso(args: &[&str]) -> Option<std::process::Output> {
+  espanso_programs().iter().find_map(|program| espanso_command(program).args(args).output().ok())
+}
+
 pub fn restart_espanso_daemon() -> Result<String, String> {
-  for program in espanso_programs() {
-    let Ok(output) = espanso_command(&program).arg("restart").output() else {
-      continue;
-    };
-    if output.status.success() {
-      return Ok(String::from_utf8_lossy(&output.stdout).to_string());
+  let Some(output) = run_espanso(&["restart"]) else {
+    return Err("Couldn't find the espanso program. Is Espanso installed?".to_string());
+  };
+  if output.status.success() {
+    return Ok(String::from_utf8_lossy(&output.stdout).to_string());
+  }
+  let message = [&output.stderr, &output.stdout]
+    .iter()
+    .map(|bytes| String::from_utf8_lossy(bytes).trim().to_string())
+    .find(|text| !text.is_empty())
+    .unwrap_or_else(|| format!("espanso restart failed ({}).", output.status));
+  Err(message)
+}
+
+/// What `espanso <args>` prints, whether or not it succeeds, or why it couldn't run.
+fn espanso_says(args: &[&str]) -> String {
+  let Some(output) = run_espanso(args) else {
+    return "(couldn't run espanso: is it installed?)".to_string();
+  };
+  let text = [&output.stdout, &output.stderr]
+    .iter()
+    .map(|bytes| String::from_utf8_lossy(bytes).trim().to_string())
+    .filter(|text| !text.is_empty())
+    .collect::<Vec<_>>()
+    .join("\n");
+  if text.is_empty() {
+    format!("(no answer, {})", output.status)
+  } else {
+    text
+  }
+}
+
+const REPORT_FILE_LIMIT: usize = 300_000;
+const REPORT_LOG_LINES: usize = 300;
+
+/// One text file someone helping can read to see why a snippet doesn't expand or types the wrong text:
+/// which Espanso is installed and whether it's running, problems Espanso would hit (files it can't read,
+/// triggers set more than once), every file it reads from `match/` (packages included) and `config/`,
+/// and the end of its log. Files Espanso skips, like `.bak` backups, are listed by name only.
+pub fn support_report(config_path: &Path, app_version: &str, saved_at: &str) -> String {
+  let mut report = vec![
+    format!("Espanso Manager {app_version}, saved {saved_at}"),
+    format!("Computer: {}", computer_description()),
+    format!("Espanso: {}", espanso_says(&["--version"])),
+    format!("Running: {}", espanso_says(&["status"])),
+    format!("Config folder: {}", config_path.display()),
+    String::new(),
+  ];
+
+  let mut readable = Vec::new();
+  let mut skipped = Vec::new();
+  for dir in ["match", "config"] {
+    for path in files_under(&config_path.join(dir)) {
+      let name = report_name(config_path, &path);
+      if is_yaml(&path) {
+        readable.push((name, path));
+      } else if path.file_name() != Some(OsStr::new(".DS_Store")) {
+        let size = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        skipped.push(format!("{name} ({size} bytes)"));
+      }
     }
-    let message = [&output.stderr, &output.stdout]
-      .iter()
-      .map(|bytes| String::from_utf8_lossy(bytes).trim().to_string())
-      .find(|text| !text.is_empty())
-      .unwrap_or_else(|| format!("espanso restart failed ({}).", output.status));
-    return Err(message);
   }
 
-  Err("Couldn't find the espanso program. Is Espanso installed?".to_string())
+  report.push("===== Problems Espanso would hit =====".to_string());
+  let problems = report_problems(&readable);
+  report.extend(if problems.is_empty() { vec!["(none found)".to_string()] } else { problems });
+  report.push(String::new());
+
+  for (name, path) in &readable {
+    report.push(format!("===== {name} ====="));
+    report.push(match fs::read(path) {
+      Ok(bytes) if bytes.len() > REPORT_FILE_LIMIT => format!(
+        "{}\n… (cut here: the file is {} KB)",
+        String::from_utf8_lossy(&bytes[..REPORT_FILE_LIMIT]),
+        bytes.len() / 1000
+      ),
+      Ok(bytes) => String::from_utf8_lossy(&bytes).trim_end().to_string(),
+      Err(e) => format!("(couldn't read it: {e})"),
+    });
+    report.push(String::new());
+  }
+
+  report.push("===== Files Espanso doesn't read =====".to_string());
+  report.extend(if skipped.is_empty() { vec!["(none)".to_string()] } else { skipped });
+  report.push(String::new());
+
+  report.push(format!("===== Espanso log (last {REPORT_LOG_LINES} lines) ====="));
+  let log = espanso_says(&["log"]);
+  let lines: Vec<&str> = log.lines().collect();
+  report.push(lines[lines.len().saturating_sub(REPORT_LOG_LINES)..].join("\n"));
+  report.push(String::new());
+  report.join("\n")
+}
+
+/// Match files Espanso can't read, and triggers set more than once. Files starting with `_` are left
+/// out of the trigger check, since Espanso reads them only through another file's `imports:`.
+fn report_problems(files: &[(String, PathBuf)]) -> Vec<String> {
+  let mut problems = Vec::new();
+  let mut uses: BTreeMap<String, Vec<String>> = BTreeMap::new();
+  for (name, path) in files {
+    if !name.starts_with("match/") {
+      continue;
+    }
+    let parsed = fs::read(path).map_err(|e| e.to_string()).and_then(|bytes| read_match_file(&bytes));
+    let file = match parsed {
+      Ok(file) => file,
+      Err(e) => {
+        problems.push(format!("Espanso can't read {name}: {e}."));
+        continue;
+      }
+    };
+    if path.file_name().is_some_and(|f| f.to_string_lossy().starts_with('_')) {
+      continue;
+    }
+    for trigger in file.matches.iter().flat_map(match_triggers) {
+      let trigger = trigger.trim();
+      if !trigger.is_empty() {
+        uses.entry(trigger.to_string()).or_default().push(name.clone());
+      }
+    }
+  }
+  for (trigger, files) in uses.into_iter().filter(|(_, files)| files.len() > 1) {
+    let mut unique: Vec<&str> = Vec::new();
+    for file in &files {
+      if !unique.contains(&file.as_str()) {
+        unique.push(file);
+      }
+    }
+    problems.push(format!(
+      "Trigger \"{trigger}\" is set {} times ({}), so Espanso asks which one to use or types another.",
+      files.len(),
+      unique.join(", ")
+    ));
+  }
+  problems
+}
+
+fn computer_description() -> String {
+  let mut text = format!("{} {}", std::env::consts::OS, std::env::consts::ARCH);
+  if std::env::consts::OS == "macos" {
+    if let Ok(output) = Command::new("sw_vers").arg("-productVersion").output() {
+      let version = String::from_utf8_lossy(&output.stdout).trim().to_string();
+      if !version.is_empty() {
+        text = format!("macOS {version} ({})", std::env::consts::ARCH);
+      }
+    }
+  }
+  text
+}
+
+/// Every file inside `dir` and its subfolders, sorted by path.
+fn files_under(dir: &Path) -> Vec<PathBuf> {
+  let mut files = Vec::new();
+  let mut pending = vec![dir.to_path_buf()];
+  while let Some(current) = pending.pop() {
+    let Ok(entries) = fs::read_dir(&current) else {
+      continue;
+    };
+    for entry in entries.flatten() {
+      let path = entry.path();
+      if path.is_dir() {
+        pending.push(path);
+      } else {
+        files.push(path);
+      }
+    }
+  }
+  files.sort();
+  files
+}
+
+fn is_yaml(path: &Path) -> bool {
+  matches!(path.extension().and_then(OsStr::to_str), Some("yml" | "yaml"))
+}
+
+/// A path inside the config folder, with `/` between folders on every system.
+fn report_name(config_path: &Path, path: &Path) -> String {
+  path
+    .strip_prefix(config_path)
+    .unwrap_or(path)
+    .components()
+    .map(|part| part.as_os_str().to_string_lossy().to_string())
+    .collect::<Vec<_>>()
+    .join("/")
 }
 
 #[cfg(test)]
@@ -889,6 +1062,61 @@ matches:
     let error = save_loaded(&config, &library).unwrap_err();
     assert!(error.contains("other.yml"), "{error}");
     assert_eq!(read(&config, "other.yml"), edited);
+    fs::remove_dir_all(&config).unwrap();
+  }
+
+  #[test]
+  fn support_report_has_the_files_espanso_reads_and_its_problems() {
+    let config = config_with(&[
+      ("base.yml", "matches:\n- trigger: ':hi'\n  replace: Hello\n- trigger: ':bye'\n  replace: Bye\n"),
+      ("_shared.yml", "matches:\n- trigger: ':bye'\n  replace: Later\n"),
+      ("broken.yml", "matches: [\n"),
+      ("old.yml.bak", "matches:\n- trigger: ':old'\n  replace: Old\n"),
+    ]);
+    let package = config.join("match/packages/greetings");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(package.join("package.yml"), "matches:\n- trigger: ':hi'\n  replace: Hey there\n").unwrap();
+    fs::write(package.join("_manifest.yml"), "name: greetings\nversion: 0.1.0\n").unwrap();
+    fs::create_dir_all(config.join("match/backup-2026-11-14")).unwrap();
+    fs::write(config.join("match/backup-2026-11-14/base.yml.bak"), "matches: []\n").unwrap();
+    fs::create_dir_all(config.join("config")).unwrap();
+    fs::write(config.join("config/default.yml"), "backend: Clipboard\n").unwrap();
+    fs::write(config.join("config").join(MANAGER_CONFIG_FILE), MANAGER_CONFIG).unwrap();
+
+    let report = support_report(&config, "9.9.9", "11/28/2026, 5:00:00 PM");
+
+    assert!(report.starts_with("Espanso Manager 9.9.9, saved 11/28/2026, 5:00:00 PM\nComputer: "), "{report}");
+    assert!(report.contains(&format!("\nConfig folder: {}\n", config.display())), "{report}");
+    assert!(report.contains("===== match/base.yml =====\nmatches:\n- trigger: ':hi'\n  replace: Hello\n"), "{report}");
+    assert!(report.contains("===== match/packages/greetings/package.yml =====\nmatches:\n- trigger: ':hi'\n  replace: Hey there\n"), "{report}");
+    assert!(report.contains("===== config/default.yml =====\nbackend: Clipboard\n"), "{report}");
+    assert!(report.contains(&format!("===== config/{MANAGER_CONFIG_FILE} =====\n")), "{report}");
+    assert!(report.contains(
+      "Trigger \":hi\" is set 2 times (match/base.yml, match/packages/greetings/package.yml), so Espanso asks which one to use or types another."
+    ), "{report}");
+    assert!(!report.contains("Trigger \":bye\""), "a _ file is read only through imports: {report}");
+    assert!(report.contains("Espanso can't read match/broken.yml:"), "{report}");
+    assert!(report.contains("match/old.yml.bak ("), "{report}");
+    assert!(report.contains("match/backup-2026-11-14/base.yml.bak ("), "{report}");
+    assert!(!report.contains("===== match/old.yml.bak"), "skipped files are listed, not copied: {report}");
+    assert!(!report.contains(":old"), "{report}");
+    assert!(report.contains("\n===== Espanso log (last 300 lines) =====\n"), "{report}");
+    fs::remove_dir_all(&config).unwrap();
+  }
+
+  #[test]
+  fn support_report_cuts_a_huge_file_and_lists_no_problems_when_there_are_none() {
+    let config = config_with(&[("base.yml", "matches:\n- trigger: ':a'\n  replace: A\n")]);
+    let package = config.join("match/packages/big");
+    fs::create_dir_all(&package).unwrap();
+    let big = format!("matches:\n- trigger: ':big'\n  replace: '{}'\n", "x".repeat(REPORT_FILE_LIMIT + 1000));
+    fs::write(package.join("package.yml"), &big).unwrap();
+
+    let report = support_report(&config, "9.9.9", "now");
+
+    assert!(report.contains("===== Problems Espanso would hit =====\n(none found)\n"), "{report}");
+    assert!(report.contains(&format!("… (cut here: the file is {} KB)", big.len() / 1000)), "{}", &report[..400]);
+    assert!(report.len() < REPORT_FILE_LIMIT + 50_000);
     fs::remove_dir_all(&config).unwrap();
   }
 }

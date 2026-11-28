@@ -41,6 +41,14 @@ pub fn restart_espanso() -> Result<String, String> {
   espanso::restart_espanso_daemon()
 }
 
+/// Saves the report from `espanso::support_report` to `dest`, the file the user picked.
+/// `saved_at` is the local date and time.
+#[command(async)]
+pub fn save_support_copy(config_path: String, dest: String, saved_at: String) -> Result<(), String> {
+  let report = espanso::support_report(Path::new(&config_path), env!("CARGO_PKG_VERSION"), &saved_at);
+  std::fs::write(&dest, report).map_err(|e| format!("Couldn't save {dest}: {e}"))
+}
+
 #[command]
 pub fn import_csv_snippets(path: String) -> Result<Vec<Value>, String> {
   let mut reader = csv::ReaderBuilder::new()

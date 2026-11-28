@@ -111,6 +111,7 @@ espanso-manager/
 | `pause_espanso_in_manager` | Creates `config/espanso-manager.yml` if missing, so Espanso is off while this app is focused |
 | `restart_espanso`        | Runs `espanso restart` to reload the daemon (on Windows it finds `espanso.exe` or `espanso.cmd` on PATH, or `espansod.exe` in `%LOCALAPPDATA%\Programs\Espanso`) |
 | `import_csv_snippets`    | Reads snippets from a TextExpander/CSV export    |
+| `save_support_copy`      | Writes the Save a Copy to Send report to the file the user picked |
 
 ## Design Notes
 

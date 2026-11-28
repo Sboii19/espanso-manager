@@ -1,7 +1,8 @@
 import { useState, useEffect, useMemo, useRef, ReactNode } from "react";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { invoke } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
+import { desktopDir, join } from "@tauri-apps/api/path";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -246,6 +247,25 @@ function App() {
         description: String(error),
         variant: "destructive",
       });
+    }
+  };
+
+  /** One file with the snippets, Espanso's settings and its log, for someone helping with a snippet that misbehaves. */
+  const saveCopyToSend = async () => {
+    if (!configPath) return;
+    try {
+      const dest = await save({
+        defaultPath: await join(await desktopDir(), `Espanso report ${localDate()}.txt`),
+        filters: [{ name: "Text", extensions: ["txt"] }],
+      });
+      if (!dest) return;
+      await invoke("save_support_copy", { configPath, dest, savedAt: new Date().toLocaleString() });
+      toast({
+        title: "Copy saved",
+        description: `Send ${dest.split(/[\\/]/).pop()} to whoever is helping you. It has your snippets, Espanso's settings and its recent log.`,
+      });
+    } catch (error) {
+      toast({ title: "Couldn't save the copy", description: String(error), variant: "destructive" });
     }
   };
 
@@ -532,6 +552,8 @@ function App() {
         canImport={!!files && !readOnly}
         onImport={importFromTextExpander}
         onReload={loadConfigPath}
+        canSaveCopy={!!configPath}
+        onSaveCopy={saveCopyToSend}
       />
       {files && (
         <MergeDialog
